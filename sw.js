@@ -1,8 +1,9 @@
 // Number Foundry service worker.
 // IMPORTANT: bump CACHE (number-foundry-v6 -> v6 ...) every time you update any file, or phones keep the old version.
-const CACHE = 'number-foundry-v12';
+const CACHE = 'number-foundry-v13';
 const FILES = ['./', 'index.html', 'manifest.webmanifest', 'icon-180.png', 'icon-192.png', 'icon-512.png', 'icon-maskable-512.png'];
-self.addEventListener('install', e => { e.waitUntil(caches.open(CACHE).then(c => c.addAll(FILES)).then(() => self.skipWaiting())); });
+// 'reload' always asks the website itself. Without it the browser can hand back a page it saved minutes ago, and the old game gets stuck.
+self.addEventListener('install', e => { e.waitUntil(caches.open(CACHE).then(c => c.addAll(FILES.map(f => new Request(f, { cache: 'reload' })))).then(() => self.skipWaiting())); });
 self.addEventListener('activate', e => {
   e.waitUntil(caches.keys().then(ks => Promise.all(ks.filter(k => k !== CACHE).map(k => caches.delete(k)))).then(() => self.clients.claim()));
 });
