@@ -224,6 +224,14 @@ textarea.codebox{width:100%;border-radius:14px;border:2px solid #cfd8e8;font-fam
 .btn.big{font-size:22px;min-height:64px}
 .holdring{position:relative;display:flex;align-items:center;justify-content:center;gap:10px;background:#fff1ec}
 .holdring .ring{--p:0;width:26px;height:26px;border-radius:50%;flex:none;background:conic-gradient(#2fa866 calc(var(--p)*1%),#d9e1f2 0);-webkit-mask:radial-gradient(circle,transparent 8px,#000 9px);mask:radial-gradient(circle,transparent 8px,#000 9px)}
+.ptok{display:inline-grid;place-items:center;width:54px;height:54px;border-radius:50%;border:3px solid #27406b66;font-size:27px;font-weight:900;color:#1b2c55;margin:3px 5px;box-shadow:inset 0 5px 0 #ffffff66}
+.pmach{display:inline-block;border-radius:14px;padding:8px 12px;font-weight:900;font-size:17px;margin:3px;box-shadow:0 2px 0 #0002}
+.prow{text-align:center;background:#f2f6ff;border-radius:18px;padding:8px;margin:8px 0}.prow small{display:block;font-weight:800;opacity:.75;font-size:14px;margin-bottom:2px}
+.pgoal{text-align:center;font-size:26px;font-weight:900}.pgoal b{font-size:46px;color:#c93d82;line-height:1.1}
+.week{display:grid;grid-template-columns:repeat(7,1fr);gap:5px;margin:4px 0 10px}.wday{background:#fff;border-radius:14px;min-height:58px;display:flex;flex-direction:column;align-items:center;justify-content:center;font-weight:900;font-size:19px;color:#27406b;box-shadow:0 2px 0 #0002;padding:2px 0;min-width:0}.wday small{font-size:11px;font-weight:800;opacity:.75}.wday.done{background:#ffefb3}.wday.now{outline:3px solid #ff8a5c;outline-offset:-3px}
+@media (orientation:landscape){body.puz #bstack{align-items:flex-end}}
+body.puz #btnMarker,body.puz #btnNums,body.puz #btnUpg,body.puz #btnSelect{display:none!important}
+@media (orientation:landscape) and (max-height:520px){.ptok{width:42px;height:42px;font-size:21px}.pgoal b{font-size:34px}.pgoal{font-size:20px}.prow{padding:4px;margin:5px 0}.pmach{padding:5px 10px;font-size:15px}.wday{min-height:48px;font-size:16px}}
 .note.saved{color:#1f8a4c;font-weight:900;opacity:1}
 
 /* ---- v7 title ---- */
@@ -264,7 +272,7 @@ textarea.codebox{width:100%;border-radius:14px;border:2px solid #cfd8e8;font-fam
 .tool.mc .ti{font-weight:900;color:#27406b}
 #tr .rb.lb{height:58px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:1px}
 .rl{font-size:10px;font-weight:800;line-height:1;opacity:.8;font-family:var(--font)}
-#acts{right:calc(var(--sar) + 6px);bottom:calc(var(--sab) + 100px);gap:2px;padding:4px 3px;background:rgba(255,255,255,.55);border-radius:22px;box-shadow:0 2px 8px #0002;backdrop-filter:blur(2px)}
+#acts{right:calc(var(--sar) + 6px);bottom:calc(var(--sab) + 100px);gap:2px;padding:4px 3px;background:rgba(255,255,255,.55);border-radius:22px;box-shadow:0 2px 8px #0002;}
 #acts .rb{min-width:36px;width:36px;min-height:36px;height:36px;border-radius:14px;font-size:17px;padding:0;background:rgba(255,255,255,.75);box-shadow:none}
 #acts .rb:disabled{opacity:.35}
 @media (orientation:landscape){#acts{bottom:calc(var(--sab) + 8px)}}
@@ -515,34 +523,43 @@ const Sim = (function () {
       for (let i = chain.length - 1; i >= 0; i--) chain[i].dist = base + (chain.length - i);
     }
     w.slots.sort((a, b) => a.dist - b.dist);
+    // remember who is next to whom, so a running factory never has to look tiles up again until something is built
+    const link = (x, y) => { const t = at(w, x, y); if (!t) return null; return { t, k: SH[t.t] ? SH[t.t].ins.indexOf(cellIndex(t, x, y)) : -1 }; };
+    for (const b of w.slots) {
+      b.tg = [0, 1, 2, 3].map(d => link(b.x + DX[d], b.y + DY[d]));
+      b.fs = []; for (let d = 0; d < 4; d++) { if (d === ((b.r + 2) & 3)) continue; const n = b.tg[(d + 2) & 3]; if (n && DEFS[n.t.t].cls === 'slot' && n.t.r === d) b.fs.push(n.t); }
+    }
+    for (const b of w.machs.concat(w.stores)) b.tg = SH[b.t].outs.map(ci => { const f = front(b, ci); return link(f[0], f[1]); });
+    for (const b of w.exts) b.tg = b.outs.map(o => link(o.x, o.y));
+    w.rev = (w.rev || 0) + 1;
   }
 
   /* ---------- item hand-off ---------- */
   // is another input of target t waiting with higher claim? (priority belts go first; otherwise take turns)
-  function contested(w, t, dir, pri) {
-    for (let d2 = 0; d2 < 4; d2++) {
-      if (d2 === dir || d2 === ((t.r + 2) & 3)) continue;
-      const nb = at(w, t.x - DX[d2], t.y - DY[d2]);
-      if (nb && DEFS[nb.t].cls === 'slot' && nb.v && nb.p + beltSpd(w) >= 1 && nb.r === d2) { if (nb.pri && !pri) return true; if (!!nb.pri === !!pri && t.lf === dir) return true; }
+  function contested(w, t, dir, pri, spd) {
+    const fs = t.fs;
+    for (let i = 0; i < fs.length; i++) {
+      const nb = fs[i]; if (nb.r === dir) continue;
+      if (nb.v && nb.p + spd >= 1) { if (nb.pri && !pri) return true; if (!!nb.pri === !!pri && t.lf === dir) return true; }
     }
     return false;
   }
-  function offer(w, qx, qy, v, dir, pp, pn, pri, e) {
-    const t = at(w, qx, qy); if (!t) return false;
+  function offer(w, L, v, dir, pp, pn, pri, e) {
+    if (!L) return false; const t = L.t;
     switch (t.t) {
       case 'belt': case 'bridge': case 'merger':
         if (t.v || dir === ((t.r + 2) & 3)) return false;
-        if (contested(w, t, dir, pri)) return false;
+        if (t.fs.length && contested(w, t, dir, pri, w.spd)) return false;
         t.lf = dir; break;
       case 'splitter': case 'sorter': if (t.v || dir !== t.r) return false; break;
       case 'trash': w.events.push({ t: 'puff', x: t.x, y: t.y }); return true;
       case 'hub': hubAccept(w, v, e); return true;
       case 'storage': {
-        if (dir !== t.r) return false; const ci = cellIndex(t, qx, qy); if (SH.storage.ins.indexOf(ci) < 0) return false;
+        if (dir !== t.r || L.k < 0) return false;
         if (t.q.length - t.qh >= STORE_CAP) return false; if (!t.qe) t.qe = []; while (t.qe.length < t.q.length) t.qe.push(0); t.q.push(v); t.qe.push(e || 0); return true;
       }
       case 'dbl': case 'sq': case 'adder': case 'sub': case 'mul': case 'div': case 'exp': {
-        if (dir !== t.r) return false; const ci = cellIndex(t, qx, qy), k = SH[t.t].ins.indexOf(ci); if (k < 0) return false;
+        if (dir !== t.r) return false; const k = L.k; if (k < 0) return false;
         if (t.in[k]) return false; t.in[k] = v; t.ie[k] = e || 0; t.ar[k].push(w.tick); if (t.ar[k].length > 8) t.ar[k].shift(); return true;
       }
       default: return false;
@@ -586,15 +603,15 @@ const Sim = (function () {
     b.pp = b.p; if (b.p < 1) b.p += spd; if (b.p < 1) { b.stk = 0; return; }
     const v = b.v, ppn = b.pp - 1, pn = b.p - 1, pri = b.pri; let done = false;
     switch (b.t) {
-      case 'belt': case 'merger': done = offer(w, b.x + DX[b.r], b.y + DY[b.r], v, b.r, ppn, pn, pri, b.e); break;
+      case 'belt': case 'merger': done = offer(w, b.tg[b.r], v, b.r, ppn, pn, pri, b.e); break;
       case 'bridge':
         if (b.link) { const L = b.link; if (!L.v) { const k = b.linkD; L.v = v; L.e = b.e; L.p = pn - (k - 1); L.pp = ppn - (k - 1); L.fd = b.r; L.tk = w.tick; done = true; } }
-        else done = offer(w, b.x + DX[b.r], b.y + DY[b.r], v, b.r, ppn, pn, pri, b.e);
+        else done = offer(w, b.tg[b.r], v, b.r, ppn, pn, pri, b.e);
         break;
-      case 'splitter': { const dirs = [b.r, (b.r + 3) & 3, (b.r + 1) & 3]; for (let i = 0; i < 3 && !done; i++) { const o = (b.rr + i) % 3, d = dirs[o]; if (offer(w, b.x + DX[d], b.y + DY[d], v, d, ppn, pn, 0, b.e)) { done = true; b.rr = (o + 1) % 3; } } break; }
+      case 'splitter': { const dirs = [b.r, (b.r + 3) & 3, (b.r + 1) & 3]; for (let i = 0; i < 3 && !done; i++) { const o = (b.rr + i) % 3, d = dirs[o]; if (offer(w, b.tg[d], v, d, ppn, pn, 0, b.e)) { done = true; b.rr = (o + 1) % 3; } } break; }
       case 'sorter':
-        if (testRule(b.rule, v)) done = offer(w, b.x + DX[b.r], b.y + DY[b.r], v, b.r, ppn, pn, 0, b.e);
-        else { const ds = b.rr ? [(b.r + 1) & 3, (b.r + 3) & 3] : [(b.r + 3) & 3, (b.r + 1) & 3]; for (let i = 0; i < 2 && !done; i++) { const d = ds[i]; if (offer(w, b.x + DX[d], b.y + DY[d], v, d, ppn, pn, 0, b.e)) { done = true; b.rr ^= 1; } } }
+        if (testRule(b.rule, v)) done = offer(w, b.tg[b.r], v, b.r, ppn, pn, 0, b.e);
+        else { const ds = b.rr ? [(b.r + 1) & 3, (b.r + 3) & 3] : [(b.r + 3) & 3, (b.r + 1) & 3]; for (let i = 0; i < 2 && !done; i++) { const d = ds[i]; if (offer(w, b.tg[d], v, d, ppn, pn, 0, b.e)) { done = true; b.rr ^= 1; } } }
         break;
     }
     if (done) { b.v = 0; b.e = 0; b.p = 0; b.pp = 0; b.stk = 0; } else { b.p = 1; b.pp = 1; b.stk++; }
@@ -605,8 +622,7 @@ const Sim = (function () {
     if (b.hold) return;
     const sh = SH[b.t]; let pending = false;
     for (let j = 0; j < sh.outs.length; j++) if (b.out[j]) {
-      const f = front(b, sh.outs[j]);
-      if (offer(w, f[0], f[1], b.out[j], b.r, 0, 0, 0, b.oe[j])) { b.out[j] = 0; b.oe[j] = 0; } else { pending = true; if (j === 1 && b.t === 'div') { b.blk++; if (b.blk > 30) { b.msg = 'My remainder door is full! Connect a belt to the r port.'; b.msgT = 12; } } }
+      if (offer(w, b.tg[j], b.out[j], b.r, 0, 0, 0, b.oe[j])) { b.out[j] = 0; b.oe[j] = 0; } else { pending = true; if (j === 1 && b.t === 'div') { b.blk++; if (b.blk > 30) { b.msg = 'My remainder door is full! Connect a belt to the r port.'; b.msgT = 12; } } }
     }
     if (!pending) b.blk = 0;
     const nin = sh.ins.length;
@@ -691,7 +707,7 @@ const Sim = (function () {
       let ok = false; const n = b.outs.length;
       for (let i = 0; i < n && !ok; i++) {
         const o = b.outs[(b.rr + i) % n];
-        if (offer(w, o.x, o.y, b.ev, o.d, 0, 0, 0)) { ok = true; b.rr = (b.rr + i + 1) % n; }
+        if (b.tg[(b.rr + i) % n] && offer(w, b.tg[(b.rr + i) % n], b.ev, o.d, 0, 0, 0)) { ok = true; b.rr = (b.rr + i + 1) % n; }
       }
       if (!ok) { b.acc = Math.min(b.acc, 1); fail = true; break; }
       b.acc -= 1; any = true; markSeen(w, b.ev);
@@ -701,15 +717,13 @@ const Sim = (function () {
   function storeStep(w, b) {
     const n = b.q.length - b.qh; if (!n) { if (b.qh > 1000) { b.q = []; b.qe = []; b.qh = 0; } return; }
     if (--b.cd > 0) return; b.cd = Math.max(1, Math.round(TICKS / SPEEDS.belt[w.up.belt]));
-    const outs = SH.storage.outs;
     for (let i = 0; i < 3; i++) {
-      const f = front(b, outs[(b.rr + i) % 3]);
-      if (offer(w, f[0], f[1], b.q[b.qh], b.r, 0, 0, 0, (b.qe && b.qe[b.qh]) || 0)) { b.qh++; b.rr = (b.rr + i + 1) % 3; if (b.qh > 2000 && b.qh * 2 > b.q.length) { b.q = b.q.slice(b.qh); if (b.qe) b.qe = b.qe.slice(b.qh); b.qh = 0; } return; }
+      if (offer(w, b.tg[(b.rr + i) % 3], b.q[b.qh], b.r, 0, 0, 0, (b.qe && b.qe[b.qh]) || 0)) { b.qh++; b.rr = (b.rr + i + 1) % 3; if (b.qh > 2000 && b.qh * 2 > b.q.length) { b.q = b.q.slice(b.qh); if (b.qe) b.qe = b.qe.slice(b.qh); b.qh = 0; } return; }
     }
   }
   function step(w) {
     w.tick++; if (w.dirty) rebuild(w);
-    const spd = beltSpd(w);
+    const spd = w.spd = beltSpd(w);
     for (const b of w.machs) machStep(w, b);
     for (const b of w.stores) storeStep(w, b);
     const s = w.slots; for (let i = 0; i < s.length; i++) slotStep(w, s[i], spd);
@@ -861,13 +875,18 @@ const Sim = (function () {
   }
 
   /* ----- finding out why things are stuck ----- */
-  function machProblem(w, m, tiles) {
+  // memo: building id -> issue (or null), so a long jammed line is walked once and not once per waiting number
+  function machProblem(w, m, tiles, memo) {
+    if (memo) { if (memo.has(m.id)) return memo.get(m.id); memo.set(m.id, null); }
+    const r = machProblem0(w, m, tiles, memo); if (memo) memo.set(m.id, r); return r;
+  }
+  function machProblem0(w, m, tiles, memo) {
     const sh = SH[m.t];
     if (m.stk < STK) return null;
     for (let j = 0; j < sh.outs.length; j++) if (m.out[j]) {
       const f = front(m, sh.outs[j]), o = at(w, f[0], f[1]);
       if (!accepts(w, f[0], f[1], m.r)) return { code: j === 1 && m.t === 'div' ? 'remFull' : 'noExit', root: m, port: j, fx: f[0], fy: f[1], other: o };
-      if (isSlot(o) && o.v) return slotProblem(w, o, tiles);
+      if (isSlot(o) && o.v) return slotProblem(w, o, tiles, memo);
       return null;
     }
     if (m.t === 'sub' && m.in[0] && m.in[1] && m.in[0] <= m.in[1]) return { code: 'subNeg', root: m };
@@ -877,10 +896,17 @@ const Sim = (function () {
     }
     return null;
   }
-  function slotProblem(w, b0, tiles) {
-    let cur = b0; const seen = new Set();
-    for (let g = 0; g < 600 && cur && !seen.has(cur.id); g++) {
-      seen.add(cur.id); tiles.push(cur);
+  function slotProblem(w, b0, tiles, memo) {
+    if (!memo) memo = new Map();
+    const n0 = tiles.length, r = slotProblem0(w, b0, tiles, memo);
+    for (let i = n0; i < tiles.length; i++) if (isSlot(tiles[i])) memo.set(tiles[i].id, r);
+    return r;
+  }
+  function slotProblem0(w, b0, tiles, memo) {
+    let cur = b0;
+    for (let g = 0; g < 20000 && cur; g++) {
+      if (memo.has(cur.id)) return memo.get(cur.id);
+      memo.set(cur.id, null); tiles.push(cur);
       if (!cur.v) return null;
       if (cur.t === 'bridge' && cur.link) { cur = cur.link; continue; }
       const fx = cur.x + DX[cur.r], fy = cur.y + DY[cur.r], f = at(w, fx, fy);
@@ -891,7 +917,7 @@ const Sim = (function () {
         return { code: 'wrongSide', root: cur, fx, fy, other: f };
       }
       if (isSlot(f)) { cur = f; continue; }
-      if (isMachLike(f)) return machProblem(w, f, tiles);
+      if (isMachLike(f)) return machProblem(w, f, tiles, memo);
       return null;
     }
     return null;
@@ -917,14 +943,14 @@ const Sim = (function () {
   }
   function diagnose(w) {
     if (w.dirty) rebuild(w);
-    const out = [], by = new Map();
+    const out = [], by = new Map(), memo = new Map();
     const add = (iss, tiles) => {
       if (!iss) return; let e = by.get(iss.root.id);
-      if (!e) { e = Object.assign({ id: iss.root.id, tiles: [] }, iss); by.set(iss.root.id, e); out.push(e); }
-      for (const t of tiles) if (e.tiles.indexOf(t) < 0) e.tiles.push(t);
+      if (!e) { e = Object.assign({ id: iss.root.id, tiles: [], ts: new Set() }, iss); by.set(iss.root.id, e); out.push(e); }
+      for (const t of tiles) if (!e.ts.has(t)) { e.ts.add(t); e.tiles.push(t); }
     };
-    for (const b of w.slots) if (b.stk >= STK) { const tiles = []; add(slotProblem(w, b, tiles), tiles); }
-    for (const m of w.machs) if (m.stk >= STK) { const tiles = []; add(machProblem(w, m, tiles), tiles); }
+    for (const b of w.slots) if (b.stk >= STK && !memo.has(b.id)) { const tiles = []; add(slotProblem(w, b, tiles, memo), tiles); }
+    for (const m of w.machs) if (m.stk >= STK && !memo.has(m.id)) { const tiles = []; add(machProblem(w, m, tiles, memo), tiles); }
     for (const e of w.exts) if (e.stk >= STK) add(extProblem(w, e), []);
     for (const e of out) { if (e.root.t === 'extractor' && e.belt) e.tiles.push(e.belt); e.text = issueText(w, e); }
     return out;
@@ -1220,31 +1246,44 @@ const Sim = (function () {
   const OPT = ['adder', 'sub', 'mul', 'div', 'dbl', 'sq', 'exp'];
   function solveLevels(vals, inv, maxK, cap) {
     const lim = OPT.map(t => inv[t] || 0), NT = OPT.length, z0 = new Array(NT).fill(0), levels = [new Map()];
-    for (const v of vals) levels[0].set(v + '|' + z0.join(','), { v, u: z0.slice() });
+    for (const v of vals) levels[0].set(v + '|' + z0.join(','), { v, u: z0.slice(), x: v });
     for (let k = 1; k <= maxK; k++) {
       const L = new Map(); levels.push(L);
-      const add = (v, u) => { if (v < 1 || v > (cap || 1e9)) return; const key = v + '|' + u.join(','); if (!L.has(key)) L.set(key, { v, u }); };
-      const fits = (ua, ub, i) => ua[i] + (ub ? ub[i] : 0) + 1 <= lim[i];
-      const comb = (ua, ub, i) => { const u = ua.slice(); if (ub) for (let j = 0; j < NT; j++) u[j] += ub[j]; u[i]++; return u; };
+      const add = (v, u, op, a, b) => { if (v < 1 || v > (cap || 1e9)) return; const key = v + '|' + u.join(','), x = { op, a, b, v }, q = L.get(key); if (q) q.alt.push(x); else L.set(key, { v, u, x, alt: [x] }); };
+      // the machines used by BOTH halves plus the new one must fit in the toolbox (null = too many of something)
+      const comb = (ua, ub, i) => { const u = ua.slice(); if (ub) for (let j = 0; j < NT; j++) u[j] += ub[j]; u[i]++; for (let j = 0; j < NT; j++) if (u[j] > lim[j]) return null; return u; };
       for (let i = 0; i < k; i++) {
         const j = k - 1 - i; if (j < i) break;
         for (const A of levels[i].values()) for (const B of levels[j].values()) for (const [x, y] of (i === j ? [[A, B]] : [[A, B], [B, A]])) {
-          if (fits(x.u, y.u, 0)) add(x.v + y.v, comb(x.u, y.u, 0));
-          if (fits(x.u, y.u, 1) && x.v > y.v) add(x.v - y.v, comb(x.u, y.u, 1));
-          if (fits(x.u, y.u, 2)) add(x.v * y.v, comb(x.u, y.u, 2));
-          if (fits(x.u, y.u, 3)) { const q = Math.floor(x.v / y.v), m = x.v % y.v; if (q > 0) add(q, comb(x.u, y.u, 3)); if (m > 0) add(m, comb(x.u, y.u, 3)); }
-          if (fits(x.u, y.u, 6) && y.v <= 12) add(Math.pow(x.v, y.v), comb(x.u, y.u, 6));
+          let u;
+          if ((u = comb(x.u, y.u, 0))) add(x.v + y.v, u, 'adder', x.x, y.x);
+          if (x.v > y.v && (u = comb(x.u, y.u, 1))) add(x.v - y.v, u, 'sub', x.x, y.x);
+          if ((u = comb(x.u, y.u, 2))) add(x.v * y.v, u, 'mul', x.x, y.x);
+          if ((u = comb(x.u, y.u, 3))) { const q = Math.floor(x.v / y.v), m = x.v % y.v; if (q > 0) add(q, u, 'div', x.x, y.x); if (m > 0) add(m, u, 'mod', x.x, y.x); }
+          if (y.v <= 12 && (u = comb(x.u, y.u, 6))) add(Math.pow(x.v, y.v), u, 'exp', x.x, y.x);
         }
       }
-      for (const A of levels[k - 1].values()) { if (fits(A.u, null, 4)) add(A.v * 2, comb(A.u, null, 4)); if (fits(A.u, null, 5)) add(A.v * A.v, comb(A.u, null, 5)); }
+      for (const A of levels[k - 1].values()) { let u; if ((u = comb(A.u, null, 4))) add(A.v * 2, u, 'dbl', A.x); if ((u = comb(A.u, null, 5))) add(A.v * A.v, u, 'sq', A.x); }
     }
     return levels;
   }
   function solve(vals, inv, target, maxK) { const lv = solveLevels(vals, inv, maxK || 4); for (let k = 0; k < lv.length; k++) for (const e of lv[k].values()) if (e.v === target) return k; return -1; }
+  // independent referee: works a recipe out step by step and counts machines. Returns the number of machines, or -1 when it breaks a rule.
+  function checkRecipe(x, vals, inv, target) {
+    const used = {}; let n = 0, ok = true;
+    const go = q => {
+      if (typeof q !== 'object') { if (vals.indexOf(q) < 0) ok = false; return q; }
+      const a = go(q.a), b = q.b === undefined ? 0 : go(q.b), t = q.op === 'mod' ? 'div' : q.op; used[t] = (used[t] || 0) + 1; n++;
+      switch (q.op) { case 'adder': return a + b; case 'sub': if (a <= b) ok = false; return a - b; case 'mul': return a * b; case 'div': return Math.floor(a / b); case 'mod': return a % b; case 'exp': return Math.pow(a, b); case 'dbl': return a * 2; case 'sq': return a * a; }
+      ok = false; return 0;
+    };
+    const v = go(x); for (const t in used) if (used[t] > (inv[t] || 0)) ok = false;
+    return ok && v === target ? n : -1;
+  }
 
   return { DX, DY, CAP, TICKS, MAXLV, STORE_CAP, SPEEDS, UPNAME, UPICON, PATHOF, SH, DEFS, K, isPrime, isSquare, isCube, isPow2, isPalin, factorize, factorsOf, fmt, fmtFull, rng, hash2,
     testRule, ruleLabel, needMatch, mkNode, exprStr, exprShape, leavesOnly, onlyOk, PREC, makeWorld, canPlace, place, remove, rotate, cellsOf, cellIndex, at, inb, depAt, nearestDeposit, getChunk, step, rebuild, serialize, restore, wipe, resetGoal, builtBox, rate,
-    hubAccept, markSeen, addUpgrade, planBelts, smartPath, extendPath, bridgeSpan, accepts, sourceDir, runOf, flipRunOps, diagnose, planFix, ghostOf, applyOps, bestRot, canRotate, machConnected, issueText, extOuts, STK, specOf, buildingsIn, rotSpecs, canPlaceSpecs, placeSpecs, specFits, planPaste, placePartial, clearItems, solve, solveLevels, opTicks, beltSpd };
+    hubAccept, markSeen, addUpgrade, planBelts, smartPath, extendPath, bridgeSpan, accepts, sourceDir, runOf, flipRunOps, diagnose, planFix, ghostOf, applyOps, bestRot, canRotate, machConnected, issueText, extOuts, STK, specOf, buildingsIn, rotSpecs, canPlaceSpecs, placeSpecs, specFits, planPaste, placePartial, clearItems, solve, solveLevels, checkRecipe, opTicks, beltSpd };
 })();
 
 
@@ -1669,23 +1708,40 @@ const Data = (function () {
   for (const p of PUZZLES) p.par = p.primeGoal ? 1 : S.solve(p.dep, p.inv, p.target, 5);
 
   function dateSeed(str) { let h = 2166136261; for (let i = 0; i < str.length; i++) { h ^= str.charCodeAt(i); h = Math.imul(h, 16777619); } return h >>> 0; }
+  // Difficulty follows the week: some 2-machine days, some 3-machine days, never more. (Sunday first)
+  const DAYLV = [3, 2, 2, 3, 2, 3, 3];
+  const KITS = { 2: [{ adder: 1, mul: 1 }, { mul: 1, sub: 1 }, { adder: 1, dbl: 1 }, { mul: 1, dbl: 1 }, { sub: 1, dbl: 1 }], 3: [{ adder: 1, mul: 1, dbl: 1 }, { adder: 2, mul: 1 }, { adder: 1, sub: 1, mul: 1 }, { sub: 1, mul: 1, dbl: 1 }] };
+  const DLV = { 2: ['🌱', 'Warm-up'], 3: ['🧠', 'Brain stretch'] };
+  const OPW = { adder: '➕ Add', sub: '➖ Minus', mul: '✖️ Times', dbl: '✌️ Double', div: '➗ Divide', mod: '➗ Divide', sq: '🟦 Square', exp: '🚀 Power' };
+  function recipeHints(x) {
+    const steps = []; const go = q => { if (typeof q !== 'object') return; go(q.a); if (q.b !== undefined) go(q.b); steps.push(q); }; go(x);
+    const flat = q => q.op === 'dbl' ? 'double ' + (typeof q.a === 'object' ? q.a.v : q.a) + ' = ' + q.v : S.exprStr({ op: q.op, a: typeof q.a === 'object' ? q.a.v : q.a, b: q.b === undefined ? undefined : typeof q.b === 'object' ? q.b.v : q.b, v: q.v });
+    const h = ['The last machine before the Hub can be ' + OPW[x.op] + '. What could go into it? You can dig the same number twice!'];
+    h.push('Start with this: ' + flat(steps[0])); h.push('Here is one way: ' + steps.map(flat).join(', then ')); return h;
+  }
   function genDaily(dateStr) {
-    const R_ = S.rng(dateSeed('nf-daily-' + dateStr));
-    for (let attempt = 0; attempt < 60; attempt++) {
-      const pool = [1, 2, 3, 4, 5, 6, 7, 8, 9], dep = [];
-      const nd = 2 + Math.floor(R_() * 2);
+    const day = new Date(dateStr + 'T12:00:00').getDay(), lvl = DAYLV[day] || 2, R_ = S.rng(dateSeed('nf-daily3-' + dateStr));
+    const mk = (dep, inv, target, x) => ({ id: 'daily-' + dateStr, title: 'Daily Puzzle', desc: 'Make ' + target + '!', dep, inv, target, n: 1, hints: recipeHints(x), par: S.checkRecipe(x, dep, inv, target), lvl, sol: x, daily: true });
+    for (let attempt = 0; attempt < 80; attempt++) {
+      const inv = Object.assign({}, KITS[lvl][Math.floor(R_() * KITS[lvl].length)]);
+      const pool = inv.dbl ? [3, 4, 5, 6, 7, 8, 9, 10] : [2, 3, 4, 5, 6, 7, 8, 9, 10], dep = [], nd = lvl === 2 ? 2 + Math.floor(R_() * 2) : 3;
       while (dep.length < nd) dep.push(pool.splice(Math.floor(R_() * pool.length), 1)[0]);
-      const inv = { adder: 1 + Math.floor(R_() * 2), mul: 1 };
-      if (R_() < 0.5) inv.sub = 1; if (R_() < 0.4) inv.dbl = 1;
-      const lv = S.solveLevels(dep, inv, 4);
-      const cands = []; const first = new Map();
-      for (let k = 0; k < lv.length; k++) for (const e of lv[k].values()) if (!first.has(e.v)) first.set(e.v, k);
-      for (const [v, k] of first) if (k >= 3 && v >= 12 && v <= 150) cands.push([v, k]);
-      if (!cands.length) continue;
-      const [target, par] = cands[Math.floor(R_() * cands.length)];
-      return { id: 'daily-' + dateStr, title: 'Daily Puzzle', desc: 'Make ' + target + '. Today’s puzzle is the same for everyone!', dep, inv, target, n: 1, hint: 'Try combining the numbers you are given: add or multiply first.', par, daily: true };
+      dep.sort((a, b) => a - b);
+      const lv = S.solveLevels(dep, inv, lvl, 120), easy = new Set(), best = new Map();
+      for (let k = 0; k < lvl; k++) for (const e of lv[k].values()) easy.add(e.v);
+      const shape = x => typeof x !== 'object' ? String(x) : (() => { const a = shape(x.a), b = x.b === undefined ? '' : shape(x.b); return x.op + '(' + (x.op === 'adder' || x.op === 'mul' ? [a, b].sort() : [a, b]).join(',') + ')'; })();
+      const leaves = (x, o) => { if (typeof x !== 'object') o.add(x); else { leaves(x.a, o); if (x.b !== undefined) leaves(x.b, o); } return o; };
+      for (const e of lv[lvl].values()) {
+        if (easy.has(e.v) || e.v < 10 || e.v > (lvl === 2 ? 60 : 100)) continue;
+        for (const x of e.alt) { if (leaves(x, new Set()).size < 2) continue; let q = best.get(e.v); if (!q) best.set(e.v, q = { x, w: new Set() }); q.w.add(shape(x)); }
+      }
+      // on 3-machine days keep only targets with more than one way in, so nobody has to guess the single secret path
+      const c = [...best].filter(([, q]) => lvl === 2 || q.w.size >= 2); if (!c.length) continue;
+      const [target, q] = c[Math.floor(R_() * c.length)];
+      if (S.checkRecipe(q.x, dep, inv, target) !== lvl) continue;   // the referee must agree before a child ever sees it
+      return mk(dep, inv, target, q.x);
     }
-    return { id: 'daily-' + dateStr, title: 'Daily Puzzle', desc: 'Make 12.', dep: [3, 4], inv: { mul: 1 }, target: 12, n: 1, hint: '3 × 4', par: 1, daily: true };
+    return mk([3, 4, 5], { adder: 1, mul: 1 }, 35, { op: 'mul', a: { op: 'adder', a: 3, b: 4, v: 7 }, b: 5, v: 35 });
   }
 
   /* ----- themes & hats ----- */
@@ -1700,7 +1756,7 @@ const Data = (function () {
     { id: 'none', icon: '🚫', name: 'No hats', need: 0 }, { id: 'top', icon: '🎩', name: 'Top hat', need: 10 }, { id: 'crown', icon: '👑', name: 'Crown', need: 25 },
     { id: 'brain', icon: '🧠', name: 'Sharp Mind', need: 0, badge: 10 }, { id: 'bow', icon: '🎀', name: 'Bow', need: 50 }, { id: 'cap', icon: '🧢', name: 'Cap', need: 80 }, { id: 'star', icon: '⭐', name: 'Star', need: 100 },
   ];
-  return { LEVELS, NUM_LEVELS, GOAL_CAP, kindOf, pickTarget, goalLines, CUST, getLevel, genGoal, goalText, upgTarget, UPATH, migrate, MACH, numFact, IDEAS, PUZZLES, genDaily, dateSeed, THEMES, HATS };
+  return { LEVELS, NUM_LEVELS, GOAL_CAP, kindOf, pickTarget, goalLines, CUST, getLevel, genGoal, goalText, upgTarget, UPATH, migrate, MACH, numFact, IDEAS, PUZZLES, genDaily, DLV, dateSeed, THEMES, HATS };
 })();
 
 
@@ -1965,10 +2021,11 @@ const Saves = (function () {
   function save(st, i, d, opt) {
     opt = opt || {}; let s; try { s = JSON.stringify(d); } catch (e) { return { ok: false, why: 'serialize' }; }
     if (!s) return { ok: false, why: 'serialize' };
-    const cur = st.rawGet(key(i)), curD = cur ? parse(cur) : null;
+    const cur = st.rawGet(key(i)), mine = st._mine && st._mine[i], curD = cur ? (mine && mine.s === cur ? mine : parse(cur)) : null;
+    const keep = q => { try { (st._mine || (st._mine = {}))[i] = { s: q, level: d.level }; } catch (e) { } };
     if (!opt.allowLower && curD && lvl(curD) > lvl(d)) return { ok: true, skipped: true, why: 'downgrade' };
     if (curD && cur !== s) st.rawSet(key(i) + '.bak', cur);
-    if (st.rawSet(key(i), s)) return { ok: true, stage: 'full' };
+    if (st.rawSet(key(i), s)) { keep(s); return { ok: true, stage: 'full' }; }
     let s2; try { s2 = JSON.stringify(strip(d)); } catch (e) { return { ok: false, why: 'serialize' }; }
     if (st.rawSet(key(i), s2)) return { ok: true, stage: 'lite' };
     st.rawDel(key(i) + '.bak');                      // last resort: the backup is a copy of the slot we could not replace
@@ -2191,10 +2248,10 @@ function toastPump() {
    SECTION 4: RENDER  (canvas drawing only; reads G and the world)
    ===================================================================== */
 const FONT = 'ui-rounded,"SF Pro Rounded","Nunito","Trebuchet MS",system-ui,-apple-system,"Segoe UI",Roboto,sans-serif';
-const cv = $('cv'), ctx = cv.getContext('2d');
+const cv = $('cv'); let ctx = cv.getContext('2d', { alpha: false });
 const DX = Sim.DX, DY = Sim.DY;
 function TH() { return Data.THEMES.find(t => t.id === G.prof.set.theme) || Data.THEMES[0]; }
-function resize() { G.vw = window.innerWidth; G.vh = window.innerHeight; G.dpr = Math.min(window.devicePixelRatio || 1, 2); cv.width = Math.round(G.vw * G.dpr); cv.height = Math.round(G.vh * G.dpr); }
+function resize() { G.vw = window.innerWidth; G.vh = window.innerHeight; G.dpr = Math.min(window.devicePixelRatio || 1, G.maxDpr || 2); cv.width = Math.round(G.vw * G.dpr); cv.height = Math.round(G.vh * G.dpr); }
 const sx = x => (x - G.cam.x) * G.cam.z + G.vw / 2, sy = y => (y - G.cam.y) * G.cam.z + G.vh / 2;
 const tx = px => (px - G.vw / 2) / G.cam.z + G.cam.x, ty = py => (py - G.vh / 2) / G.cam.z + G.cam.y;
 function rr(x, y, w, h, r) {
@@ -2217,7 +2274,7 @@ const depCol = v => band(v)[1], depCol2 = v => band(v)[2];
 const spr = new Map();
 function tokCol(v) { return band(v)[1]; }
 function sprite(v) {
-  let s = spr.get(v); if (s) return s; if (spr.size > 300) spr.clear();
+  let s = spr.get(v); if (s) return s; if (spr.size > 400) spr.delete(spr.keys().next().value);
   const S = 72, c = document.createElement('canvas'); c.width = c.height = S; const g = c.getContext('2d');
   g.beginPath(); g.arc(S / 2, S / 2 + 2, S / 2 - 5, 0, 7); g.fillStyle = '#0002'; g.fill();
   g.beginPath(); g.arc(S / 2, S / 2, S / 2 - 5, 0, 7); g.fillStyle = tokCol(v); g.fill(); g.lineWidth = 4; g.strokeStyle = 'rgba(30,50,100,.55)'; g.stroke();
@@ -2247,6 +2304,8 @@ function snowCap(x, y, w, z) {   // white snow on top of a body
   ctx.fillStyle = '#fff'; ctx.beginPath(); ctx.moveTo(x, y + z * 0.12); ctx.quadraticCurveTo(x + w * 0.1, y - z * 0.1, x + w * 0.25, y + z * 0.02); ctx.quadraticCurveTo(x + w * 0.4, y - z * 0.14, x + w * 0.55, y + z * 0.02); ctx.quadraticCurveTo(x + w * 0.75, y - z * 0.1, x + w * 0.9, y + z * 0.03); ctx.quadraticCurveTo(x + w * 0.98, y + z * 0.02, x + w, y + z * 0.12); ctx.closePath(); ctx.fill();
   ctx.strokeStyle = 'rgba(120,160,210,.5)'; ctx.lineWidth = 1; ctx.stroke();
 }
+const emo = new Map();
+function emojiPic(e) { let c = emo.get(e); if (c) return c; c = document.createElement('canvas'); c.width = c.height = 120; const g = c.getContext('2d'); g.font = '95px ' + FONT; g.textAlign = 'center'; g.textBaseline = 'middle'; g.fillText(e, 60, 64); emo.set(e, c); return c; }
 function token(v, x, y, size, a) {
   if (size < 8) { ctx.fillStyle = tokCol(v); ctx.beginPath(); ctx.arc(x, y, size / 2, 0, 7); ctx.fill(); return; }
   if (a !== undefined) ctx.globalAlpha = a; ctx.drawImage(sprite(v), x - size / 2, y - size / 2, size, size); if (a !== undefined) ctx.globalAlpha = 1;
@@ -2272,30 +2331,63 @@ function arrowAt(px, py, dir, s, col) { // triangle pointing in direction dir (0
 }
 function star(cx, cy, r, col) { ctx.fillStyle = col; ctx.beginPath(); for (let i = 0; i < 10; i++) { const a = -Math.PI / 2 + i * Math.PI / 5, rad = i % 2 ? r * 0.45 : r; ctx.lineTo(cx + Math.cos(a) * rad, cy + Math.sin(a) * rad); } ctx.closePath(); ctx.fill(); ctx.strokeStyle = '#9a6a00'; ctx.lineWidth = 1.5; ctx.stroke(); }
 
+/* ----- picture cache: the parts of a building that never move are drawn once, then stamped ----- */
+const pic = { m: new Map(), area: 0 };
+const zq = z => z < 24 ? Math.round(z * 2) / 2 : Math.round(z);
+// draws fn once into a small canvas that covers tiles (x0,y0)-(x1,y1), then stamps it at that place on the map
+function stamp(key, x0, y0, x1, y1, fn) {
+  const z = G.cam.z; if (z > 72) { fn(); return; }
+  const Z = zq(z), k = key + '|' + Z + '|' + G.dpr; let c = pic.m.get(k);
+  if (!c) {
+    if (pic.area > 9e6) { pic.m.clear(); pic.area = 0; }
+    c = document.createElement('canvas'); c.width = Math.ceil((x1 - x0) * Z * G.dpr); c.height = Math.ceil((y1 - y0) * Z * G.dpr); pic.area += c.width * c.height;
+    const o = [ctx, G.cam, G.vw, G.vh]; ctx = c.getContext('2d'); ctx.scale(G.dpr, G.dpr); G.cam = { x: x0, y: y0, z: Z }; G.vw = 0; G.vh = 0;
+    try { fn(); } finally { [ctx, G.cam, G.vw, G.vh] = o; }
+    pic.m.set(k, c);
+  }
+  ctx.drawImage(c, sx(x0), sy(y0), (x1 - x0) * z, (y1 - y0) * z);
+}
+
 /* ----- buildings ----- */
 function slotLike(b) { return b && Sim.DEFS[b.t].cls === 'slot'; }
 function feeds(n, b) { return n && slotLike(n) && n.t !== 'sorter' && n.x + DX[n.r] === b.x && n.y + DY[n.r] === b.y; }
-function drawBelt(b, t) {
-  const z = G.cam.z, th = TH(), r = b.r, cx = sx(b.x + 0.5), cy = sy(b.y + 0.5), w = G.world;
-  const back = Sim.at(w, b.x - DX[r], b.y - DY[r]);
+// which sides of a belt are connected (bit 0 back, 1 left, 2 right); remembered until something is built
+function beltArms(b) {
+  const w = G.world; if (b.armRev === w.rev && b.armRev !== undefined && !w.dirty) return b.arm;
+  const r = b.r, back = Sim.at(w, b.x - DX[r], b.y - DY[r]);
   const bf = back && (feeds(back, b) || (Sim.DEFS[back.t].cls === 'mach' || back.t === 'storage' || back.t === 'extractor') && back.cells.some(c => c[0] + DX[back.t === 'extractor' ? ((r + 2) & 3) : back.r] === b.x && c[1] + DY[back.t === 'extractor' ? ((r + 2) & 3) : back.r] === b.y));
   const L = Sim.at(w, b.x + DX[(r + 3) & 3], b.y + DY[(r + 3) & 3]), Rr = Sim.at(w, b.x + DX[(r + 1) & 3], b.y + DY[(r + 1) & 3]);
   const lf = feeds(L, b) && L.r === ((r + 1) & 3), rf = feeds(Rr, b) && Rr.r === ((r + 3) & 3);
-  const arms = []; if (bf || !(lf || rf)) arms.push((r + 2) & 3); if (lf) arms.push((r + 3) & 3); if (rf) arms.push((r + 1) & 3);
+  b.arm = (bf || !(lf || rf) ? 1 : 0) | (lf ? 2 : 0) | (rf ? 4 : 0); b.armRev = w.rev; return b.arm;
+}
+function beltBody(cx, cy, r, m) {
+  const z = G.cam.z, th = TH(), arms = []; if (m & 1) arms.push((r + 2) & 3); if (m & 2) arms.push((r + 3) & 3); if (m & 4) arms.push((r + 1) & 3);
   ctx.lineCap = 'butt'; ctx.lineJoin = 'round';
-  for (const pass of [0, 1]) {
-    ctx.strokeStyle = pass ? th.belt : th.beltEdge; ctx.lineWidth = z * (pass ? 0.78 : 0.94); ctx.beginPath();
-    for (const a of arms) { ctx.moveTo(cx + DX[a] * z * 0.5, cy + DY[a] * z * 0.5); ctx.lineTo(cx, cy); }
-    ctx.moveTo(cx, cy); ctx.lineTo(cx + DX[r] * z * 0.5, cy + DY[r] * z * 0.5); ctx.stroke();
+  for (const pass of z >= 14 ? [0, 1, 2] : [0, 1]) {
+    ctx.strokeStyle = pass === 2 ? 'rgba(255,255,255,.38)' : pass ? th.belt : th.beltEdge; ctx.lineWidth = z * [0.94, 0.78, 0.4][pass]; ctx.beginPath();
+    for (const a of arms) { ctx.moveTo(cx + DX[a] * z * 0.52, cy + DY[a] * z * 0.52); ctx.lineTo(cx, cy); ctx.lineTo(cx + DX[r] * z * 0.52, cy + DY[r] * z * 0.52); }
+    ctx.stroke();
   }
-  if (z > 14) {
-    const moving = !G.paused && !(b.stk >= Sim.STK);
-    const ph = moving ? ((t / 1000) * (0.4 + Sim.SPEEDS.belt[w.up.belt] * 0.16) * G.speed) % 1 : 0.3;
-    ctx.save(); ctx.translate(cx, cy); ctx.rotate(r * Math.PI / 2); ctx.strokeStyle = th.beltEdge; ctx.lineWidth = Math.max(2, z * 0.11); ctx.lineCap = 'round'; ctx.lineJoin = 'round'; ctx.globalAlpha = moving ? 0.85 : 0.6;
-    for (const q of [0, 0.5]) { const o = (((ph + q) % 1) - 0.5) * z * 0.9; ctx.beginPath(); ctx.moveTo(o - z * 0.13, -z * 0.21); ctx.lineTo(o + z * 0.09, 0); ctx.lineTo(o - z * 0.13, z * 0.21); ctx.stroke(); }
-    ctx.restore();
-  }
-  if (b.pri && z > 14) star(cx, cy - z * 0.02, z * 0.2, '#ffd23c');
+}
+function beltMoving(b) { return !G.paused && !(b.stk >= Sim.STK); }
+function beltPhase(t, moving) { return moving ? ((t / 1000) * (0.4 + Sim.SPEEDS.belt[G.world.up.belt] * 0.16) * G.speed) % 1 : 0.3; }
+function chevrons(b, ph) {   // adds the two little arrows of one belt to the current path
+  const z = G.cam.z, cx = sx(b.x + 0.5), cy = sy(b.y + 0.5), dx = DX[b.r], dy = DY[b.r];
+  for (const q of [0, 0.5]) { const o = (((ph + q) % 1) - 0.5) * z * 0.9, p = o - z * 0.13, n = o + z * 0.09, w = z * 0.21; ctx.moveTo(cx + dx * p + dy * w, cy + dy * p - dx * w); ctx.lineTo(cx + dx * n, cy + dy * n); ctx.lineTo(cx + dx * p - dy * w, cy + dy * p + dx * w); }
+}
+function chevStyle(moving) { const z = G.cam.z; ctx.strokeStyle = TH().beltEdge; ctx.lineWidth = Math.max(2, z * 0.11); ctx.lineCap = 'round'; ctx.lineJoin = 'round'; ctx.globalAlpha = moving ? 0.85 : 0.6; }
+// all belts on screen: stamped bodies, then every arrow in one or two strokes
+function drawBelts(list, t) {
+  const z = G.cam.z, id = TH().id;
+  for (const b of list) { const m = beltArms(b); stamp('b' + b.r + m + id, b.x - 0.05, b.y - 0.05, b.x + 1.05, b.y + 1.05, () => beltBody(sx(b.x + 0.5), sy(b.y + 0.5), b.r, m)); }
+  if (z <= 14) return;
+  for (const mv of [true, false]) { const ph = beltPhase(t, mv); let any = false; ctx.beginPath(); for (const b of list) if (beltMoving(b) === mv) { any = true; chevrons(b, ph); } if (any) { chevStyle(mv); ctx.stroke(); } }
+  ctx.globalAlpha = 1;
+  for (const b of list) if (b.pri) star(sx(b.x + 0.5), sy(b.y + 0.48), z * 0.2, '#ffd23c');
+}
+function drawBelt(b, t) {   // a single belt (ghosts and previews)
+  const g = ctx.globalAlpha; beltBody(sx(b.x + 0.5), sy(b.y + 0.5), b.r, beltArms(Object.assign({}, b, { armRev: undefined })));
+  if (G.cam.z > 14) { ctx.beginPath(); chevrons(b, beltPhase(t, true)); chevStyle(true); ctx.globalAlpha = g * 0.85; ctx.stroke(); ctx.globalAlpha = g; }
 }
 // union of tiles drawn as one rounded body (outline pass, then fill pass)
 function bodyUnion(cells, c1, c2) {
@@ -2334,9 +2426,12 @@ function drawBuilding(b, t, ghost) {
   let mx = 0, my = 0; for (const c of cells) { mx += c[0] + 0.5; my += c[1] + 0.5; } mx = sx(mx / cells.length); my = sy(my / cells.length);
   const alive = !ghost && def.cls === 'mach' && b.busy > 0 && z >= 14 && !calm() && !G.paused;
   if (alive) { const k = Math.sin(t / 95 + seed * 3) * 0.035; let by = -1e9; for (const c of cells) by = Math.max(by, c[1] + 1); ctx.save(); ctx.translate(mx, sy(by)); ctx.scale(1 + k, 1 - k); ctx.translate(-mx, -sy(by)); }
+  let bx0 = 1e9, by0 = 1e9, bx1 = -1e9, by1 = -1e9; for (const c of cells) { if (c[0] < bx0) bx0 = c[0]; if (c[1] < by0) by0 = c[1]; if (c[0] >= bx1) bx1 = c[0] + 1; if (c[1] >= by1) by1 = c[1] + 1; }
+  const snowy = G.winter && !ghost && b.t !== 'trash';
+  stamp('m' + b.t + r + c1 + c2 + (snowy ? 's' : '') + (b.t === 'extractor' ? b.ev : ''), bx0 - 0.3, by0 - 0.35, bx1 + 0.3, by1 + 0.35, () => {
+  const z = G.cam.z, cx = sx(b.x + 0.5), cy = sy(b.y + 0.5), mx = sx((bx0 + bx1) / 2), my = sy((by0 + by1) / 2);
   bodyUnion(cells, c1, c2);
-  if (G.winter && z >= 14 && !ghost && b.t !== 'trash') { let ty = 1e9, tx0 = 1e9, tx1 = -1e9; for (const c of cells) { ty = Math.min(ty, c[1]); } for (const c of cells) if (c[1] === ty) { tx0 = Math.min(tx0, c[0]); tx1 = Math.max(tx1, c[0] + 1); } snowCap(sx(tx0) + z * 0.04, sy(ty) - z * 0.04, (tx1 - tx0) * z - z * 0.08, z); }
-  const n = cells.length, big = n >= 3 ? 1.15 : 0.9;
+  if (snowy && z >= 14) { let ty = 1e9, tx0 = 1e9, tx1 = -1e9; for (const c of cells) { ty = Math.min(ty, c[1]); } for (const c of cells) if (c[1] === ty) { tx0 = Math.min(tx0, c[0]); tx1 = Math.max(tx1, c[0] + 1); } snowCap(sx(tx0) + z * 0.04, sy(ty) - z * 0.04, (tx1 - tx0) * z - z * 0.08, z); }
   // ports
   const sh = Sim.SH[b.t];
   if (sh) {
@@ -2360,14 +2455,19 @@ function drawBuilding(b, t, ghost) {
     if (b.t === 'merger') for (const d of [(r + 1) & 3, (r + 3) & 3, (r + 2) & 3]) arrowAt(cx - DX[d] * z * 0.5, cy - DY[d] * z * 0.5, (d + 2) & 3, z * 0.1, '#9a2f6c');
   }
   if (b.t === 'extractor') {
+    if (z >= 18) {
+      for (const [ox, oy, k] of [[1.0, 0.85, 1], [-1.0, 0.9, 0.8], [1.05, -0.95, 0.7]]) { ctx.save(); ctx.translate(mx + ox * z, my + oy * z); ctx.scale(k, k); const c = depCol(b.ev), c2_ = depCol2(b.ev); ctx.fillStyle = c; ctx.beginPath(); ctx.moveTo(-z * 0.12, z * 0.14); ctx.lineTo(-z * 0.08, -z * 0.1); ctx.lineTo(0, -z * 0.2); ctx.lineTo(0, z * 0.14); ctx.fill(); ctx.fillStyle = c2_; ctx.beginPath(); ctx.moveTo(0, z * 0.14); ctx.lineTo(0, -z * 0.2); ctx.lineTo(z * 0.08, -z * 0.1); ctx.lineTo(z * 0.12, z * 0.14); ctx.fill(); ctx.restore(); }
+      Tout(String(b.ev), mx + z * 0.2, my + z * 0.38, z * (String(b.ev).length > 1 ? 0.7 : 0.9), '#fff', '#1b2c55');
+    } else T(String(b.ev), mx, my, z * 1.3, '#27406b', 900);
+  }
+  });
+  const n = cells.length, big = n >= 3 ? 1.15 : 0.9, sh = Sim.SH[b.t];
+  if (b.t === 'extractor') {
     for (const o of b.outs || []) { const tgt = Sim.at(G.world, o.x, o.y); if (tgt && tgt.t === 'belt' && tgt.r !== ((o.d + 2) & 3)) arrowAt(sx(o.x + 0.5) - DX[o.d] * z * 0.5, sy(o.y + 0.5) - DY[o.d] * z * 0.5, o.d, z * 0.14, '#27406b'); }
     if (z >= 18) {
       const sw = calm() || G.paused ? 0 : Math.sin(t / 130 + seed) * 0.18;
-      ctx.save(); ctx.translate(mx - z * 0.55, my - z * 0.55); ctx.rotate(-0.5 + sw); T('⛏️', 0, 0, z * 0.95); ctx.restore();
-      for (const [ox, oy, k] of [[1.0, 0.85, 1], [-1.0, 0.9, 0.8], [1.05, -0.95, 0.7]]) { ctx.save(); ctx.translate(mx + ox * z, my + oy * z); ctx.scale(k, k); const c = depCol(b.ev), c2_ = depCol2(b.ev); ctx.fillStyle = c; ctx.beginPath(); ctx.moveTo(-z * 0.12, z * 0.14); ctx.lineTo(-z * 0.08, -z * 0.1); ctx.lineTo(0, -z * 0.2); ctx.lineTo(0, z * 0.14); ctx.fill(); ctx.fillStyle = c2_; ctx.beginPath(); ctx.moveTo(0, z * 0.14); ctx.lineTo(0, -z * 0.2); ctx.lineTo(z * 0.08, -z * 0.1); ctx.lineTo(z * 0.12, z * 0.14); ctx.fill(); ctx.restore(); }
-      Tout(String(b.ev), mx + z * 0.2, my + z * 0.38, z * (String(b.ev).length > 1 ? 0.7 : 0.9), '#fff', '#1b2c55');
+      ctx.save(); ctx.translate(mx - z * 0.55, my - z * 0.55); ctx.rotate(-0.5 + sw); ctx.drawImage(emojiPic('⛏️'), -z * 0.6, -z * 0.6, z * 1.2, z * 1.2); ctx.restore();
     }
-    else T(String(b.ev), mx, my, z * 0.9);
   } else if (b.t === 'storage') {
     const cnt = b.q ? b.q.length - b.qh : 0; T('📦', mx, my - z * 0.35, z * 0.9);
     if (z >= 22) { ctx.fillStyle = '#fff8'; rr(mx - z * 1.1, my + z * 0.3, z * 2.2, z * 0.4, z * 0.1); ctx.fill(); ctx.fillStyle = '#e0a030'; rr(mx - z * 1.1, my + z * 0.3, Math.max(z * 0.2, z * 2.2 * cnt / Sim.STORE_CAP), z * 0.4, z * 0.1); ctx.fill(); T(Sim.fmtFull(cnt), mx, my + z * 0.5, z * 0.28, '#27406b', 900); }
@@ -2428,7 +2528,7 @@ function drawHub(b, t) {
     ctx.lineWidth = z * 0.16; ctx.strokeStyle = '#ffffff99'; ctx.beginPath(); ctx.arc(bx, cyy + z * 0.15, rad, 0, 7); ctx.stroke();
     ctx.strokeStyle = pin ? '#6ec1ff' : '#43c07a'; ctx.lineCap = 'round'; ctx.beginPath(); ctx.arc(bx, cyy + z * 0.15, rad, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * Math.min(1, frac)); ctx.stroke();
     const lab = need.v !== undefined ? Sim.fmt(need.v) : (need.rule.k === 'mult' ? '×' + need.rule.n : need.rule.k);
-    T(lab, bx, cyy + z * 0.05, Math.max(lab.length > 4 ? 15 : 24, z * (lab.length > 4 ? 0.55 : small ? 0.62 : 0.95)), '#27406b', 900); T(need.got + '/' + need.n, bx, cyy + rad * 0.62 + z * 0.15, Math.max(12, z * (small ? 0.22 : 0.34)), '#27406b', 800);
+    T(g.sbx && !pin ? '🧪' : lab, bx, cyy + z * 0.05, Math.max(lab.length > 4 ? 15 : 24, z * (lab.length > 4 ? 0.55 : small ? 0.62 : 0.95)), '#27406b', 900); if (!(small && need.n === 1) && !g.sbx) T(need.got + '/' + need.n, bx, cyy + rad * 0.62 + z * 0.15, Math.max(12, z * (small ? 0.22 : 0.34)), '#27406b', 800);
     if (pin) T(Sim.UPICON[pin.path] + ' upgrade', bx, cyy - rad * 0.45, z * 0.3, '#27406b', 800);
     G.hubChips = { x: bx, y: y + z * s + 8 };
   } else G.hubChips = null;
@@ -2467,6 +2567,18 @@ function drawItem(b, a) {
   if (p < 0.5) { x -= DX[b.fd] * (0.5 - p); y -= DY[b.fd] * (0.5 - p); } else { x += DX[b.r] * (p - 0.5); y += DY[b.r] * (p - 0.5); }
   if (p < 0) lift = Math.min(0.22, -p * 0.5 + 0.08);
   token(b.v, sx(x), sy(y) - lift * z, Math.max(16, z * (0.92 + lift * 0.4)));
+}
+// far away, numbers on belts are small colored dots (all dots of one color in one go)
+function drawItems(belts, tops, mids, a) {
+  const z = G.cam.z;
+  if (z >= 13) { for (const l of [belts, tops, mids]) for (const b of l) if (b.v) drawItem(b, a); return; }
+  const by = new Map();
+  for (const l of [belts, tops, mids]) for (const b of l) if (b.v) {
+    const p = b.pp + (b.p - b.pp) * a, d = p < 0.5 ? b.fd : b.r, q = p - 0.5, c = tokCol(b.v); let g = by.get(c); if (!g) by.set(c, g = []);
+    g.push(sx(b.x + 0.5 + DX[d] * q), sy(b.y + 0.5 + DY[d] * q));
+  }
+  const rad = Math.max(2.4, z * 0.34); ctx.lineWidth = 1; ctx.strokeStyle = 'rgba(30,50,100,.55)';
+  for (const [c, g] of by) { ctx.fillStyle = c; ctx.beginPath(); for (let i = 0; i < g.length; i += 2) { ctx.moveTo(g[i] + rad, g[i + 1]); ctx.arc(g[i], g[i + 1], rad, 0, 7); } ctx.fill(); ctx.stroke(); }
 }
 /* ----- tiny helper robots near busy machines (cosmetic, at most 8) ----- */
 G.bots = [];
@@ -2538,6 +2650,7 @@ function draw(now) {
   ctx.setTransform(G.dpr, 0, 0, G.dpr, 0, 0);
   ctx.fillStyle = th.bg; ctx.fillRect(0, 0, vw, vh);
   if (!w) return;
+  if (w.dirty) Sim.rebuild(w);
   let x0 = Math.floor(tx(0)), x1 = Math.ceil(tx(vw)), y0 = Math.floor(ty(0)), y1 = Math.ceil(ty(vh));
   if (w.bounds) {
     const bd = w.bounds; ctx.fillStyle = shade(th.bg.length === 7 ? th.bg : '#dbeafe', th.id === 'space' ? 1.25 : 0.93); ctx.fillRect(0, 0, vw, vh);
@@ -2569,18 +2682,21 @@ function draw(now) {
     if (dx_ < x0 - 2 || dx_ > x1 + 1 || dy_ < y0 - 2 || dy_ > y1 + 1) continue;
     const only = w.goal && w.goal.only && !w.goal.done && v !== w.goal.only, locked = v > w.maxNum || only, px = sx(dx_), py = sy(dy_);
     ctx.fillStyle = th.id === 'space' ? 'rgba(255,255,255,.07)' : 'rgba(30,50,100,.1)'; rr(sx(dx_ - 1) + 2, sy(dy_ - 1) + 2, z * 3 - 4, z * 3 - 4, z * 0.3); ctx.fill();
-    ctx.globalAlpha = locked ? 0.7 : 1; crystalPile(px, py, v, locked, only); ctx.globalAlpha = 1;
+    ctx.globalAlpha = locked ? 0.7 : 1; const big = w.mode === 'puzzle';
+    if (big) stamp('C' + v, dx_ - 1, dy_ - 1, dx_ + 2, dy_ + 2, () => { const px = sx(dx_ + 0.5), py = sy(dy_ + 0.5); ctx.save(); ctx.translate(px, py); ctx.scale(1.9, 1.9); ctx.translate(-px, -py); crystalPile(sx(dx_), sy(dy_), v, false, false); ctx.restore(); if (G.cam.z < 14) Tout(String(v), px, py, G.cam.z * 1.25, '#fff', '#1b2c55'); });
+    else stamp('c' + v + (locked ? 'l' : ''), dx_ - 0.35, dy_ - 0.35, dx_ + 1.35, dy_ + 1.35, () => crystalPile(sx(dx_), sy(dy_), v, locked, only)); ctx.globalAlpha = 1;
     if (locked && z >= 14) T(only ? '🚫' : '🔒', px + z * 0.82, py + z * 0.16, z * 0.34);
   }
-  const bl = w.blds, vis = b => b.x >= x0 - 4 && b.x <= x1 + 3 && b.y >= y0 - 4 && b.y <= y1 + 3, a = G.alpha;
-  for (const b of bl) if (b.t === 'belt' && vis(b)) drawBuilding(b, now);
-  for (const b of bl) if (b.t !== 'belt' && b.t !== 'bridge' && b.t !== 'hub' && vis(b)) drawBuilding(b, now);
-  for (const b of bl) if ((b.t === 'bridge' || b.t === 'hub') && vis(b)) drawBuilding(b, now);
-  for (const b of w.slots) if (b.v && vis(b)) drawItem(b, a);
+  const belts = [], mids = [], tops = [], a = G.alpha;
+  for (const b of w.blds) { if (b.x < x0 - 4 || b.x > x1 + 3 || b.y < y0 - 4 || b.y > y1 + 3) { if (b.t === 'hub') { const h_ = b.s; if (b.x + h_ >= x0 && b.x <= x1 && b.y + h_ >= y0 && b.y <= y1) tops.push(b); else { G.hubRect = null; G.hubChips = null; } } continue; } (b.t === 'belt' ? belts : b.t === 'bridge' || b.t === 'hub' ? tops : mids).push(b); }
+  drawBelts(belts, now);
+  for (const b of mids) drawBuilding(b, now);
+  for (const b of tops) drawBuilding(b, now);
+  drawItems(belts, tops, mids, a);
   drawBots(now);
   drawHubChips();
   drawOverlays(now);
-  for (const b of bl) if (b.msgT > 0 && vis(b)) bubble(b);
+  for (const b of mids) if (b.msgT > 0) bubble(b);
   drawFx(now);
 }
 function bubble(b) {
@@ -2626,7 +2742,7 @@ function drawStuck(now) {
     if (iss.root.dead) continue;
     ctx.strokeStyle = 'rgba(255,190,0,' + (0.5 + 0.45 * pl) + ')'; ctx.lineWidth = Math.max(3, z * 0.1);
     const seen = new Set();
-    for (const b of iss.tiles.concat([iss.root])) { if (seen.has(b.id) || b.dead || !b.cells) continue; seen.add(b.id); outlineCells(b.cells, 2); }
+    for (const b of z < 11 ? [iss.root] : iss.tiles.concat([iss.root])) { if (seen.has(b.id) || b.dead || !b.cells) continue; { const bx_ = sx(b.x), by_ = sy(b.y); if (bx_ < -4 * z || by_ < -4 * z || bx_ > G.vw + 4 * z || by_ > G.vh + 4 * z) continue; } seen.add(b.id); outlineCells(b.cells, 2); }
     const cs = iss.root.cells, x1 = Math.max.apply(null, cs.map(c => c[0])) + 1, y0 = Math.min.apply(null, cs.map(c => c[1])), br = Math.max(14, Math.min(22, z * 0.4)), bx = sx(x1) - br * 0.2, by = sy(y0) + br * 0.2;
     if (bx < -30 || by < -30 || bx > G.vw + 30 || by > G.vh + 30) continue;
     G.badges.push({ x: bx, y: by, r: br, iss });
@@ -2693,7 +2809,7 @@ function floatText(x, y, s, col) { if (G.floaters.length > 10) G.floaters.shift(
 function setScreen(s) {
   const was = G.screen; G.screen = s; navGuard(s === 'game'); if (s === 'game' && was !== 'game') bumpLabels();
   $('title').classList.toggle('show', s === 'title'); $('lab').classList.toggle('show', s === 'lab');
-  const g = s === 'game'; $('top').style.display = g ? '' : 'none'; $('toolbar').style.display = g ? '' : 'none';
+  const g = s === 'game'; document.body.classList.toggle('puz', g && G.mode === 'puzzle'); $('top').style.display = g ? '' : 'none'; $('toolbar').style.display = g ? '' : 'none';
   if (!g) { $('tut').style.display = 'none'; G.tut = null; hideStuck(); G.stuck = []; } if (s === 'title') $('glow').classList.remove('on');
 }
 /* ---------- sheets (modal cards) ---------- */
@@ -2733,7 +2849,7 @@ function updateHud(light) {
   }
   const tot = Math.max(1, g.needs.reduce((a, n) => a + n.n, 0)), got = g.needs.reduce((a, n) => a + Math.min(n.got, n.n), 0), pc = Math.round(100 * got / tot);
   $('ring').style.setProperty('--p', (g.sbx ? 0 : pc) + '%'); $('ringt').textContent = g.sbx ? '🧪' : g.board ? got + '/' + tot : got + '/' + tot;
-  if (G.mode === 'puzzle') { const p = G.puz.p; $('gsub').textContent = '🔧 ' + machinesUsed() + ' machines · 🧠 genius ' + p.par; }
+  if (G.mode === 'puzzle') { const p = G.puz.p; $('gsub').textContent = '🔧 ' + machinesUsed() + ' of ' + p.par + ' machines used'; }
   else if (G.sandbox) $('gsub').textContent = 'Sandbox · 📈 ' + Sim.rate(w) + '/min · ' + w.stats.total + ' delivered';
   else $('gsub').textContent = 'Level ' + (G.level + 1) + ' · 📈 ' + Sim.rate(w) + '/min · 🔓 up to ' + w.maxNum;
   $('savepill').style.display = G.storeWarn ? 'inline-block' : 'none';
@@ -2847,7 +2963,7 @@ function showTitle() {
   grp('Play more', [['🧩', 'Puzzle Lab', () => showLab()], ['📅', 'Daily Puzzle', () => startDaily()], ['🧪', 'Sandbox', () => enterMain(4)]]);
   grp('Explore', [['🏘️', 'Number Town', () => showTown()], ['🔢', 'Numbers', () => showCollection(), 'tNums'], ['📚', 'Idea Book', () => showIdeaBook()]]);
   R.appendChild(h('button', { class: 'btn tb wide', on: { click: () => { Snd.unlock(); Snd.play('click'); showSettings(); } } }, h('b', { text: '⚙️' }), h('span', { text: 'Settings' })));
-  const F = h('div', { class: 'tcol tfoot' }, h('div', { class: 'note', text: 'Everything stays on this device. No ads.' }), h('div', { class: 'note', style: { 'font-weight': '700' }, text: 'Version 7.2 · Sound fix' }));
+  const F = h('div', { class: 'tcol tfoot' }, h('div', { class: 'note', text: 'Everything stays on this device. No ads.' }), h('div', { class: 'note', style: { 'font-weight': '700' }, text: 'Version 8 · Smoother big factories, new daily puzzles' }));
   wrap.appendChild(L); wrap.appendChild(R); wrap.appendChild(F);
   T_.appendChild(fl); T_.appendChild(wrap); T_.scrollTop = 0;
   if (G.prof.lab && G.prof.lab.numDot) $('tNums').classList.add('dot');
@@ -3010,24 +3126,37 @@ function showNumbers() {
   openSheet(kids);
 }
 function showPuzzleDone(p, used, stars) {
-  const idx = Data.PUZZLES.indexOf(p), next = Data.PUZZLES[idx + 1];
+  const idx = Data.PUZZLES.indexOf(p), next = p.daily ? null : Data.PUZZLES[idx + 1];
   const kids = [H2('🎉 Solved!'), h('div', { class: 'stars', text: '⭐'.repeat(stars) + '☆'.repeat(3 - stars) }),
-    h('div', { class: 'note', text: 'You used ' + used + ' machine' + (used === 1 ? '' : 's') + '. Genius: ' + p.par + (stars === 3 ? '  🧠 You found the genius way!' : '') })];
+    h('div', { class: 'note', text: 'You used ' + used + ' machine' + (used === 1 ? '' : 's') + '.' + (stars === 3 ? ' 🧠 That is the genius way!' : ' The genius way needs only ' + p.par + '.') })];
+  if (G.world.goalNode && !p.primeGoal) kids.push(h('div', { class: 'eqline', text: Sim.exprStr(G.world.goalNode) }));
+  if (p.daily) kids.push(weekRow(null));
   if (!p.primeGoal) kids.push(h('div', { class: 'fact', text: Data.numFact(p.target) }));
-  if (stars < 3) kids.push(btn('🧠 Try for genius', () => { closeSheet(true); G.world.goal.done = false; G.world.goal.needs.forEach(n => n.got = 0); }));
+  if (stars < 3) kids.push(btn('🧠 Try with fewer machines', () => { closeSheet(true); G.world.goal.done = false; G.world.goal.needs.forEach(n => n.got = 0); }));
   if (next) kids.push(btn('Next puzzle ▶', () => { closeSheet(true); enterPuzzle(next); }, 'go')); kids.push(btn('🧩 All puzzles', () => { closeSheet(true); showLab(); }));
   openSheet(kids, { noX: true }); speak('You solved it!');
 }
 
 /* ---------- Puzzle Lab ---------- */
 function startDaily() { const p = Data.genDaily(todayStr()); enterPuzzle(p); }
+// the last 7 daily puzzles as big buttons; a missed day can always be played later
+function weekRow(onPick) {
+  const row = h('div', { class: 'week' }), t = new Date(); t.setHours(12, 0, 0, 0);
+  for (let i = 6; i >= 0; i--) {
+    const d = new Date(t); d.setDate(d.getDate() - i); const ds = d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0'), r = G.prof.daily['daily-' + ds];
+    const kid = [h('small', { text: i ? 'SMTWTFS'[d.getDay()] : 'Today' }), h('b', { text: r ? '⭐' : String(d.getDate()) })], c = 'wday' + (r ? ' done' : '') + (i ? '' : ' now');
+    row.appendChild(onPick ? h('button', { class: c, 'aria-label': 'Daily puzzle ' + ds + (r ? ', solved' : ''), on: { click: () => { Snd.unlock(); Snd.play('click'); onPick(ds); } } }, ...kid) : h('span', { class: c }, ...kid));
+  }
+  return row;
+}
 function showLab() {
   closeSheet(true); setScreen('lab'); G.world = null; const L = $('lab'); clear(L);
   const wrap = h('div', { class: 'wrap' });
   wrap.appendChild(h('button', { class: 'btn sm', text: '◀ Back', style: { 'margin-bottom': '8px' }, on: { click: () => showTitle() } }));
-  wrap.appendChild(h('div', { class: 'logo', text: '🧩 Puzzle Lab' })); wrap.appendChild(h('div', { class: 'sub', text: 'Small puzzles with a limited toolbox. Can you find the genius way?' }));
+  wrap.appendChild(h('div', { class: 'logo', text: '🧩 Puzzle Lab' })); wrap.appendChild(h('div', { class: 'sub', text: 'Small puzzles with only a few machines.' }));
   const dp = Data.genDaily(todayStr()), dr = G.prof.daily[dp.id];
-  wrap.appendChild(h('button', { class: 'pz', style: { background: '#fff1c9' }, on: { click: () => startDaily() } }, h('div', { class: 'n', text: '📅' }), h('div', { class: 't' }, 'Daily Puzzle: make ' + dp.target, h('small', { text: 'Same for everyone today · genius ' + dp.par + (dr ? ' · best ' + dr.best : '') })), h('div', { class: 's', text: dr ? '⭐'.repeat(dr.stars) : '' })));
+  wrap.appendChild(h('button', { class: 'pz', style: { background: '#fff1c9' }, on: { click: () => startDaily() } }, h('div', { class: 'n', text: '📅' }), h('div', { class: 't' }, 'Daily Puzzle: make ' + dp.target, h('small', { text: Data.DLV[dp.lvl].join(' ') + ' · ' + dp.par + ' machines' + (dr ? ' · solved!' : '') })), h('div', { class: 's', text: dr ? '⭐'.repeat(dr.stars) : '' })));
+  wrap.appendChild(h('div', { class: 'grp', text: 'This week. Tap any day to play it' })); wrap.appendChild(weekRow(ds => enterPuzzle(Data.genDaily(ds)))); wrap.appendChild(h('div', { class: 'grp', text: 'Puzzle Lab' }));
   Data.PUZZLES.forEach((p, i) => { const r = G.prof.puz[p.id]; wrap.appendChild(h('button', { class: 'pz', on: { click: () => { Snd.unlock(); Snd.play('click'); enterPuzzle(p); } } }, h('div', { class: 'n', text: String(i + 1) }), h('div', { class: 't' }, p.title, h('small', { text: p.desc })), h('div', { class: 's', text: r ? '⭐'.repeat(r.stars) + (r.stars === 3 ? '🧠' : '') : '' }))); });
   L.appendChild(wrap); L.scrollTop = 0;
 }
@@ -3607,7 +3736,7 @@ const MACH_CLS = ['mach', 'store'];
 function unlockedSet() {
   const s = new Set(['belt', 'extractor']);
   if (G.sandbox) { for (const t of ['bridge', 'adder', 'sub', 'mul', 'div', 'exp', 'storage', 'dbl', 'sq', 'splitter', 'merger', 'sorter', 'trash', 'priority']) s.add(t); return s; }
-  if (G.mode === 'puzzle') { for (const k in G.puz.p.inv) s.add(k); return s; }
+  if (G.mode === 'puzzle') { s.add('bridge'); for (const k in G.puz.p.inv) s.add(k); return s; }
   for (let i = 0; i < Math.min(G.level, Data.NUM_LEVELS); i++) Data.LEVELS[i].unlock.forEach(t => { s.add(t); if (t === 'bridge') s.add('priority'); });
   if (G.level >= Data.NUM_LEVELS) ['splitter', 'merger', 'sorter', 'trash', 'dbl', 'sq', 'priority', 'bridge'].forEach(t => s.add(t));
   return s;
@@ -4047,15 +4176,29 @@ function puzzleWorldFor(p) {
   const rows = []; p.dep.forEach(v => { const c = p.cnt || 2; for (let i = 0; i < c; i += 2) rows.push([v, Math.min(2, c - i)]); });
   const H = Math.max(14, rows.length * 4 + 2), W = 26, deps = [];
   rows.forEach(([v, n], i) => { deps.push({ x: 2, y: 2 + i * 4, v }); if (n > 1) deps.push({ x: 8, y: 2 + i * 4, v }); });
+  if (G.vh > G.vw) {   // tall screen: a tall board, numbers at the top and the Hub at the bottom, so everything is twice as big
+    for (const d of deps) { const q = d.x; d.x = d.y; d.y = q; }
+    return Sim.makeWorld({ mode: 'puzzle', hubSize: 4, hubX: Math.round(H / 2) - 2, hubY: W - 6, deposits: deps, maxNum: 99, bounds: { x0: 0, y0: 0, x1: H, y1: W } });
+  }
   return Sim.makeWorld({ mode: 'puzzle', hubSize: 4, hubX: W - 6, hubY: Math.round(H / 2) - 2, deposits: deps, maxNum: 99, bounds: { x0: 0, y0: 0, x1: W, y1: H } });
 }
 function enterPuzzle(p) {
   G.mode = 'puzzle'; G.undo = []; G.redo = []; G.sel = null; G.selBox = null; G.clip = null; G.tool = 'hand'; G.paused = false; G.pinned = null; setBar('none'); G.pins = []; hideStuck(); G.stuck = [];
-  const w = puzzleWorldFor(p); w.col = G.prof.col;
+  resize(); const w = puzzleWorldFor(p); w.col = G.prof.col;
   const needs = p.primeGoal ? [{ rule: { k: 'prime', n: 0 }, min: 0, n: p.n, got: 0 }] : [{ v: p.target, n: p.n, got: 0 }];
-  w.goal = { id: 'lvl', needs, t: 0, done: false }; G.world = w; G.puz = { p }; G.lv = { hints: [p.hint], needs, par: 999 }; G.hintN = 0;
+  w.goal = { id: 'lvl', needs, t: 0, done: false }; G.world = w; G.puz = { p }; G.lv = { hints: p.hints || [p.hint], needs, par: 999 }; G.hintN = 0;
   setScreen('game'); resize(); centerCam(); buildToolbar(); updateHud();
-  if (!G.prof.puz[p.id]) toast('🧩 ' + p.desc, 4000);
+  puzzleIntro(p);
+}
+// a picture card before the puzzle: what to make, what you can dig, which machines you have
+function puzzleIntro(p) {
+  const tok = v => h('span', { class: 'ptok', style: { background: tokCol(v) }, text: String(v) }), ms = Object.keys(p.inv).filter(t => TOOL_LAB[t]), tot = ms.reduce((a, t) => a + p.inv[t], 0);
+  const kids = [H2((p.daily ? '📅 ' : '🧩 ') + p.title), p.lvl ? h('div', { class: 'note', text: Data.DLV[p.lvl].join(' ') + ' · ' + p.lvl + ' machines' }) : null,
+    p.primeGoal ? Pp(p.desc) : h('div', { class: 'pgoal' }, 'Make ', h('b', { text: Sim.fmtFull(p.target) })),
+    h('div', { class: 'prow' }, h('small', { text: 'Dig these' }), h('div', null, ...p.dep.map(tok))),
+    h('div', { class: 'prow' }, h('small', { text: tot > p.par ? 'Your machines (you may not need them all)' : 'Your machines' }), h('div', null, ...ms.map(t => { const c = Data.MACH[t] || {}; return h('span', { class: 'pmach', style: { background: c.c1 || '#eee' } }, TOOL_LAB[t][0] + ' ' + TOOL_LAB[t][1] + (p.inv[t] > 1 ? ' ×' + p.inv[t] : '')); }))),
+    h('div', { class: 'note', text: '👍 You can use the same number more than once. Stuck? Tap 💡.' }), btn('Let’s go! ▶', () => closeSheet(), 'go')];
+  openSheet(kids.filter(Boolean)); if (!p.primeGoal) speak('Make ' + p.target);
 }
 function puzzleSolved() {
   const p = G.puz.p, used = machinesUsed(), stars = used <= p.par ? 3 : used <= p.par + 1 ? 2 : 1, store = p.daily ? G.prof.daily : G.prof.puz, old = store[p.id];
@@ -4078,7 +4221,7 @@ function showHint() {
   G.stuck = Sim.diagnose(G.world);
   if (G.stuck.length) { const iss = G.stuck[0]; G.camGoal = { x: iss.root.x + 0.5, y: iss.root.y + 0.5, z: Math.max(G.cam.z, 34) }; showStuck(iss); return; }
   const hs = G.lv.hints || [], n = G.hintN; G.hintN = (n + 1) % 3;
-  if (G.mode === 'puzzle') { showHintCard('💡 Hint', hs[0] || 'Try it!'); return; }
+  if (G.mode === 'puzzle') { const k = Math.min(n, hs.length - 1); G.hintN = n + 1; showHintCard(hs.length > 1 ? '💡 Hint ' + (k + 1) + ' of ' + hs.length : '💡 Hint', hs[k] || 'Try it!'); return; }
   if (n < 2) { showHintCard('💡 Hint ' + (n + 1), hs[n] || hs[0]); return; }
   const w = G.world, hub = w.hub, hc = { x: hub.x + hub.s / 2, y: hub.y + hub.s / 2 }, spots = [];
   for (const v of G.lv.deps || []) { if (v > w.maxNum) continue; const d = Sim.nearestDeposit(w, v, 0, 0, 600); if (d) spots.push({ x: d.x, y: d.y }); }
@@ -4098,7 +4241,7 @@ function handleEvents() {
       case 'eq': if (G.prof.set.eq && G.now - eqT > 140 && G.cam.z >= 24) { eqT = G.now; floatText(e.x + 0.5, e.y, e.s, e.s.indexOf('remainder') > 0 ? '#8f3fd0' : '#27406b'); } break;
       case 'dlv': G.gulp = G.now; if (e.ok || G.sandbox) { if (G.mode === 'main') townPts(1); G.prof.use.dl = (G.prof.use.dl || 0) + 1; if (Sim.isPrime(e.v)) G.prof.use.prime = (G.prof.use.prime || 0) + 1; if (e.ok) streakHit(); }
         if (e.ok) w.stats.lastGood = e.v; if (G.now - lastDlvSnd > 90) { lastDlvSnd = G.now; Snd.play('dlv', w.goal ? w.goal.needs.reduce((a, n) => a + n.got, 0) % 10 : 0); } break;
-      case 'new': G.dirty = true; if (e.e && !G.prof.how[e.v] && G.mode === 'main') G.prof.how[e.v] = e.e; if (G.now - lastNewT > 1500 && G.mode === 'main') { lastNewT = G.now; if (Object.keys(G.prof.col).length <= 8 || e.v >= 1000) toast('🔢 New number collected: ' + Sim.fmt(e.v) + '!', 1800); else { G.prof.lab.numDot = 1; refreshDot(); } Snd.play('new'); checkMilestones(); } if (e.v >= 1000 && G.mode === 'main') maybeIdea('place'); break;
+      case 'new': G.dirty = true; if (e.e && !G.prof.how[e.v] && G.mode === 'main' && (e.v <= 100 || Object.keys(G.prof.how).length < 1200)) G.prof.how[e.v] = e.e; if (G.now - lastNewT > 1500 && G.mode === 'main') { lastNewT = G.now; if (Object.keys(G.prof.col).length <= 8 || e.v >= 1000) toast('🔢 New number collected: ' + Sim.fmt(e.v) + '!', 1800); else { G.prof.lab.numDot = 1; refreshDot(); } Snd.play('new'); checkMilestones(); } if (e.v >= 1000 && G.mode === 'main') maybeIdea('place'); break;
       case 'goal': onGoal(); break;
       case 'upgrade': onUpgrade(e); break;
       case 'big': G.puffs.push({ x: e.x, y: e.y, t0: G.now }); toast('💨 Too big! The biggest number allowed is 1 trillion.', 3000); break;
@@ -4237,19 +4380,27 @@ function updateHubArrow() {
 
 /* ---------- main loop ---------- */
 let last = 0;
+// if the screen keeps stuttering, draw with fewer pixels (it looks almost the same and runs much faster)
+const aq = { slow: 0, n: 0 };
+function autoQuality(d) {
+  if (d > 400 || G.modals || G.maxDpr === 1) return; aq.n++; if (d > 42) aq.slow++;
+  if (aq.n >= 90) { if (aq.slow > 45) { G.maxDpr = G.dpr > 1.5 ? 1.5 : 1; resize(); } aq.n = 0; aq.slow = 0; }
+}
 function frame(ts) {
   requestAnimationFrame(frame);
-  const dt = Math.min(100, ts - last || 16); last = ts; G.now = ts; const w = G.world;
+  const rawDt = ts - last || 16, dt = Math.min(100, rawDt); last = ts; G.now = ts; const w = G.world;
   if (G.screen === 'game' && w) {
     const run = !G.paused && !G.modals && !G.breakOn && !document.hidden;
-    if (run) { G.acc += dt * G.speed; let n = 0; while (G.acc >= 50 && n < 8) { Sim.step(w); G.acc -= 50; n++; } if (G.acc > 400) G.acc = 0; G.alpha = G.acc / 50; }
+    if (run) { G.acc += dt * G.speed; let n = 0; const t0 = performance.now(); while (G.acc >= 50 && n < 8) { Sim.step(w); G.acc -= 50; n++; if (performance.now() - t0 > 14) { G.acc = Math.min(G.acc, 49); break; } }   // a huge factory runs a little slower instead of freezing
+      if (G.acc > 400) G.acc = 0; G.alpha = G.acc / 50; }
     handleEvents();
     if (G.camGoal) { const c = G.cam, g = G.camGoal; c.x += (g.x - c.x) * 0.12; c.y += (g.y - c.y) * 0.12; c.z += (g.z - c.z) * 0.12; if (Math.abs(g.x - c.x) + Math.abs(g.y - c.y) < 0.05) G.camGoal = null; }
     draw(ts); updateHubArrow();
-    if (ts - G.hudT > 400) { G.hudT = ts; updateHud(true); G.stuck = Sim.diagnose(w); if (G.focus && !stuckById(G.focus)) hideStuck(); if (G.stuck.length && G.mode === 'main' && !G.drag && !G.modals && !G.tut && !G.prof.ideas.beltdir) maybeIdea('beltdir'); }
+    autoQuality(rawDt);
+    if (ts - G.hudT > 400) { G.hudT = ts; updateHud(true); if (ts > (G.diagT || 0)) { const t0 = performance.now(); G.stuck = Sim.diagnose(w); G.diagT = ts + Math.min(3000, (performance.now() - t0) * 60); } if (G.focus && !stuckById(G.focus)) hideStuck(); if (G.stuck.length && G.mode === 'main' && !G.drag && !G.modals && !G.tut && !G.prof.ideas.beltdir) maybeIdea('beltdir'); }
     if (G.tut) tutUpdate(ts);
     else if (G.townQ.length && !G.modals && !G.drag && ts - G.lastOk > 1500) showTownMilestone(G.townQ.shift());
-    if (ts - G.saveT > 5000) { G.saveT = ts; saveGame(); }
+    if (ts - G.saveT > (w.blds.length > 500 ? 20000 : 6000) && !G.drag && !ptrs.size) { G.saveT = ts; saveGame(); }
     Snd.musicTick();
   } else if (G.screen === 'game') draw(ts);
   timeTick(dt);
@@ -4258,7 +4409,7 @@ G.hudT = 0;
 function onHide() { saveGame(); }
 document.addEventListener('visibilitychange', () => { if (document.hidden) { onHide(); try { speechSynthesis.cancel(); } catch (e) { } } });
 window.addEventListener('pagehide', onHide);
-window.addEventListener('resize', () => { resize(); nudgeClear(); });
+window.addEventListener('resize', () => { resize(); if (G.screen === 'game' && G.mode === 'puzzle' && G.world) centerCam(); else nudgeClear(); });
 window.addEventListener('orientationchange', () => setTimeout(resize, 60));
 
 /* ---------- tutorial (animated hand + emoji captions) ---------- */

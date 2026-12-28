@@ -1,6 +1,6 @@
 // Number Foundry service worker.
 // IMPORTANT: bump CACHE (number-foundry-v6 -> v6 ...) every time you update any file, or phones keep the old version.
-const CACHE = 'number-foundry-v11';
+const CACHE = 'number-foundry-v12';
 const FILES = ['./', 'index.html', 'manifest.webmanifest', 'icon-180.png', 'icon-192.png', 'icon-512.png', 'icon-maskable-512.png'];
 self.addEventListener('install', e => { e.waitUntil(caches.open(CACHE).then(c => c.addAll(FILES)).then(() => self.skipWaiting())); });
 self.addEventListener('activate', e => {
