@@ -2,8 +2,8 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta name="version" content="10">
-<meta name="version-label" content="Version 10">
+<meta name="version" content="11">
+<meta name="version-label" content="Version 11">
 <meta name="build" content="2026-12-29">
 <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
 <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; connect-src 'self'; manifest-src 'self'; worker-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'; frame-src 'none'">
@@ -2150,8 +2150,15 @@ const Saves = (function () {
     const res = new Uint8Array(n); let o = 0; for (const c of out) { res.set(c, o); o += c.length; } return res;
   }
   // slots: { 1: d|null, 2: ..., 3: ... }, prof: the profile object
+  // Codes get shared in chats, so they never carry the grown-ups PIN, time limit, play times or typed names. Works on copies.
+  function shareSlot(d) { return d && Array.isArray(d.pins) ? Object.assign({}, d, { pins: d.pins.map((p, i) => Object.assign({}, p, { n: 'Pin ' + (i + 1) })) }) : d; }
+  function shareProf(p) {
+    if (!p) return p; const c = Object.assign({}, p); for (const k of ['pin', 'limit', 'play', 'playTot']) delete c[k];
+    if (Array.isArray(p.stamps)) c.stamps = p.stamps.map((s, i) => Object.assign({}, s, { n: 'Stamp ' + (i + 1) })); return c;
+  }
   async function make(slots, prof) {
-    const inner = JSON.stringify({ s: slots, p: prof }), env = 'NF1|' + hash(inner) + '|' + inner, bytes = new TextEncoder().encode(env);
+    const safe = {}; for (const i in slots) safe[i] = shareSlot(slots[i]);
+    const inner = JSON.stringify({ s: safe, p: shareProf(prof) }), env = 'NF1|' + hash(inner) + '|' + inner, bytes = new TextEncoder().encode(env);
     if (typeof CompressionStream === 'function') { try { const z = await run(new CompressionStream('deflate'), bytes); return CODE + 'z' + b64u(z); } catch (e) { } }
     return CODE + 'p' + b64u(bytes);
   }
@@ -2179,6 +2186,8 @@ const Saves = (function () {
     for (const i of SLOTS) {
       const d = parsed.slots[i]; if (!d) continue;
       const cur = st.rawGet(key(i)); if (cur && parse(cur)) st.rawSet(key(i) + '.bak', cur);
+      const mine = (cur && parse(cur) || {}).pins || [];
+      if (Array.isArray(d.pins)) d.pins = d.pins.map(p => { const m = mine.find(q => q.x === p.x && q.y === p.y && q.e === p.e); return m ? Object.assign({}, p, { n: m.n }) : p; });
       const r = save(st, i, d, { allowLower: true }); if (r.ok) n++; else bad++;
     }
     return { n, bad };
@@ -2189,7 +2198,8 @@ const Saves = (function () {
     const o = Object.assign({}, local, inc);
     o.col = Object.assign({}, local.col, inc.col); o.ideas = Object.assign({}, local.ideas, inc.ideas); o.set = Object.assign({}, local.set, inc.set);
     o.puz = bestOf(local.puz, inc.puz); o.daily = bestOf(local.daily, inc.daily);
-    o.stamps = (Array.isArray(inc.stamps) ? inc.stamps : []).concat(Array.isArray(local.stamps) ? local.stamps : []).filter((s, i, a) => s && a.findIndex(q => q && q.n === s.n && JSON.stringify(q.b) === JSON.stringify(s.b)) === i).slice(0, 12);
+    const ls = Array.isArray(local.stamps) ? local.stamps : [], same = (a, b) => !!a && !!b && a.e === b.e && JSON.stringify(a.b) === JSON.stringify(b.b);
+    o.stamps = (Array.isArray(inc.stamps) ? inc.stamps : []).filter(s => !ls.some(q => same(q, s))).concat(ls).filter((s, i, a) => s && a.findIndex(q => q && q.n === s.n && JSON.stringify(q.b) === JSON.stringify(s.b)) === i).slice(0, 12);
     o.how = Object.assign({}, local.how, inc.how); o.stickers = Object.assign({}, local.stickers, inc.stickers); o.ways = Object.assign({}, local.ways, inc.ways); o.use = Object.assign({}, local.use);
     for (const k in (inc.use || {})) o.use[k] = Math.max(o.use[k] || 0, inc.use[k] || 0);
     const lg = local.gs || { r: 0, t: 0, ops: {} }, ig = inc.gs || { r: 0, t: 0, ops: {} }; o.gs = { r: Math.max(lg.r || 0, ig.r || 0), t: Math.max(lg.t || 0, ig.t || 0), ops: Object.assign({}, lg.ops) };
@@ -2197,7 +2207,7 @@ const Saves = (function () {
     o.town = { tot: Math.max((local.town || {}).tot || 0, (inc.town || {}).tot || 0), seen: Math.max((local.town || {}).seen || 0, (inc.town || {}).seen || 0) }; o.playTot = Math.max(local.playTot || 0, inc.playTot || 0);
     o.words = Object.assign({}, local.words, inc.words); o.lab = Object.assign({}, local.lab, inc.lab); o.winterPack = Math.max(local.winterPack || 0, inc.winterPack || 0);
     { const a = local.sg || { r: 0, t: 0 }, b = inc.sg || { r: 0, t: 0 }; o.sg = { r: Math.max(a.r || 0, b.r || 0), t: Math.max(a.t || 0, b.t || 0) }; }
-    o.play = local.play; if (local.pin) { o.pin = local.pin; o.limit = local.limit; }
+    o.play = local.play; o.pin = local.pin || ''; o.limit = local.limit || 0;
     o.v = 1; return o;
   }
   return { key, valid, parse, read, load, readBak, stash, save, erase, peek, strip, make, parseCode, applyCode, mergeProf, hash, lvl, SLOTS };
@@ -3089,7 +3099,7 @@ function showTitle() {
   grp('Play more', [['🧩', 'Puzzle Lab', () => showLab()], ['📅', 'Daily Puzzle', () => startDaily()], ['🧪', 'Sandbox', () => enterMain(4)]]);
   grp('Explore', [['🏘️', 'Number Town', () => showTown()], ['🔢', 'Numbers', () => showCollection(), 'tNums'], ['📚', 'Idea Book', () => showIdeaBook()]]);
   R.appendChild(h('button', { class: 'btn tb wide', on: { click: () => { Snd.unlock(); Snd.play('click'); showSettings(); } } }, h('b', { text: '⚙️' }), h('span', { text: 'Settings' })));
-  const F = h('div', { class: 'tcol tfoot' }, h('div', { class: 'note', text: 'Everything stays on this device. No ads.' }), h('div', { class: 'note', style: { 'font-weight': '700' }, text: 'Version 10 · Made December 29, 2026 · Real hints, showpiece levels and music' }));
+  const F = h('div', { class: 'tcol tfoot' }, h('div', { class: 'note', text: 'Everything stays on this device. No ads.' }), h('div', { class: 'note', style: { 'font-weight': '700' }, text: 'Version 11 · Made December 29, 2026 · Save codes are safer to share' }));
   wrap.appendChild(L); wrap.appendChild(R); wrap.appendChild(F);
   T_.appendChild(fl); T_.appendChild(wrap); T_.scrollTop = 0;
   if (G.prof.lab && G.prof.lab.numDot) $('tNums').classList.add('dot');
