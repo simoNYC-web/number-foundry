@@ -2,6 +2,9 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
+<meta name="version" content="9">
+<meta name="version-label" content="Version 9">
+<meta name="build" content="2026-12-28">
 <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
 <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; connect-src 'self'; manifest-src 'self'; worker-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'; frame-src 'none'">
 <meta name="referrer" content="no-referrer">
@@ -301,6 +304,8 @@ body.puz #btnMarker,body.puz #btnNums,body.puz #btnUpg,body.puz #btnSelect{displ
 .pill.restart{pointer-events:auto;background:#fff;color:#27406b;border:2px solid #cfd9f2;min-height:34px;font-weight:800;padding:2px 12px}
 @media (prefers-reduced-motion:reduce){#hubarrow{animation:none}}
 
+#updBar.done{background:#4b5cc4}
+#updBar{position:fixed;left:50%;transform:translateX(-50%);top:calc(env(safe-area-inset-top,0px) + 8px);z-index:99999;background:#2f9e5b;color:#fff;border:0;border-radius:999px;padding:11px 20px;font:800 16px system-ui,-apple-system,sans-serif;box-shadow:0 4px 16px rgba(0,0,0,.3);cursor:pointer;white-space:nowrap}
 </style>
 </head>
 <body>
@@ -1713,11 +1718,25 @@ const Data = (function () {
   const KITS = { 2: [{ adder: 1, mul: 1 }, { mul: 1, sub: 1 }, { adder: 1, dbl: 1 }, { mul: 1, dbl: 1 }, { sub: 1, dbl: 1 }], 3: [{ adder: 1, mul: 1, dbl: 1 }, { adder: 2, mul: 1 }, { adder: 1, sub: 1, mul: 1 }, { sub: 1, mul: 1, dbl: 1 }] };
   const DLV = { 2: ['🌱', 'Warm-up'], 3: ['🧠', 'Brain stretch'] };
   const OPW = { adder: '➕ Add', sub: '➖ Minus', mul: '✖️ Times', dbl: '✌️ Double', div: '➗ Divide', mod: '➗ Divide', sq: '🟦 Square', exp: '🚀 Power' };
+  // three hints that climb from a way of thinking to the full answer:
+  // 1) work backwards from the target, 2) the last step with one part still to make, 3) one full way to do it
   function recipeHints(x) {
     const steps = []; const go = q => { if (typeof q !== 'object') return; go(q.a); if (q.b !== undefined) go(q.b); steps.push(q); }; go(x);
-    const flat = q => q.op === 'dbl' ? 'double ' + (typeof q.a === 'object' ? q.a.v : q.a) + ' = ' + q.v : S.exprStr({ op: q.op, a: typeof q.a === 'object' ? q.a.v : q.a, b: q.b === undefined ? undefined : typeof q.b === 'object' ? q.b.v : q.b, v: q.v });
-    const h = ['The last machine before the Hub can be ' + OPW[x.op] + '. What could go into it? You can dig the same number twice!'];
-    h.push('Start with this: ' + flat(steps[0])); h.push('Here is one way: ' + steps.map(flat).join(', then ')); return h;
+    const val = q => typeof q === 'object' ? q.v : q;
+    const flat = q => q.op === 'dbl' ? 'double ' + val(q.a) + ' = ' + q.v : S.exprStr({ op: q.op, a: val(q.a), b: q.b === undefined ? undefined : val(q.b), v: q.v });
+    const T = x.v;
+    const back = {
+      mul: 'Work backwards! ' + T + ' = ? × ?. Which two numbers multiply to make ' + T + '? Find a pair you can dig or build.',
+      adder: 'Work backwards! ' + T + ' = ? + ?. Which two numbers add up to ' + T + '? Find a pair you can dig or build.',
+      sub: 'Work backwards! ' + T + ' = ? − ?. Which bigger number, take away a smaller one, leaves ' + T + '?',
+      dbl: 'Work backwards! ' + T + ' is double what number? Can you dig or build that number?'
+    }[x.op] || ('Work backwards from ' + T + '. What could go into the last machine?');
+    const ins = x.b === undefined ? [x.a] : [x.a, x.b];
+    const dig = ins.filter(q => typeof q !== 'object').map(val), made = ins.filter(q => typeof q === 'object').map(val);
+    let last = 'Last step: ' + flat(x) + '.';
+    if (dig.length) last += ' You can dig ' + [...new Set(dig)].join(' and ') + '.';
+    if (made.length) last += ' How can you build ' + [...new Set(made)].join(' and ') + ' with your other machine' + (steps.length > 2 ? 's' : '') + '?';
+    return [back + ' You can dig the same number twice!', last, 'Here is one way: ' + steps.map(flat).join(', then ')];
   }
   function genDaily(dateStr) {
     const day = new Date(dateStr + 'T12:00:00').getDay(), lvl = DAYLV[day] || 2, R_ = S.rng(dateSeed('nf-daily3-' + dateStr));
@@ -2963,7 +2982,7 @@ function showTitle() {
   grp('Play more', [['🧩', 'Puzzle Lab', () => showLab()], ['📅', 'Daily Puzzle', () => startDaily()], ['🧪', 'Sandbox', () => enterMain(4)]]);
   grp('Explore', [['🏘️', 'Number Town', () => showTown()], ['🔢', 'Numbers', () => showCollection(), 'tNums'], ['📚', 'Idea Book', () => showIdeaBook()]]);
   R.appendChild(h('button', { class: 'btn tb wide', on: { click: () => { Snd.unlock(); Snd.play('click'); showSettings(); } } }, h('b', { text: '⚙️' }), h('span', { text: 'Settings' })));
-  const F = h('div', { class: 'tcol tfoot' }, h('div', { class: 'note', text: 'Everything stays on this device. No ads.' }), h('div', { class: 'note', style: { 'font-weight': '700' }, text: 'Version 8 · Smoother big factories, new daily puzzles' }));
+  const F = h('div', { class: 'tcol tfoot' }, h('div', { class: 'note', text: 'Everything stays on this device. No ads.' }), h('div', { class: 'note', style: { 'font-weight': '700' }, text: 'Version 9 · Made December 28, 2026 · Hints that work backwards' }));
   wrap.appendChild(L); wrap.appendChild(R); wrap.appendChild(F);
   T_.appendChild(fl); T_.appendChild(wrap); T_.scrollTop = 0;
   if (G.prof.lab && G.prof.lab.numDot) $('tNums').classList.add('dot');
@@ -4474,8 +4493,40 @@ window.__NF = { G, Sim, Data };   // handy for tests
 
 </script>
 <script>
+// Keep the game on the device so it works with no internet. When a new version has downloaded,
+// show a button so a grown-up (or a kid) can switch to it with one tap. Progress is saved first.
 if ('serviceWorker' in navigator && location.protocol === 'https:') {
-  window.addEventListener('load', function () { try { navigator.serviceWorker.register('sw.js').catch(function () { }); } catch (e) { } });
+  (function () {
+    var had = !!navigator.serviceWorker.controller, shown = false;
+    var meta = function (n) { var m = document.querySelector('meta[name="' + n + '"]'); return m ? m.content : ''; };
+    var ver = meta('version'), lab = meta('version-label') || ('v' + ver), built = meta('build'), KEY = 'updSeen:' + location.pathname;
+    // after an update, say so once, with the version and the day it was made
+    function confirmUpd() {
+      var d = ''; try { d = built ? new Date(built + 'T12:00:00').toLocaleDateString('en-US', { month: 'long', day: 'numeric', year: 'numeric' }) : ''; } catch (e) { }
+      var b = document.createElement('button'); b.id = 'updBar'; b.className = 'done'; b.type = 'button';
+      b.textContent = '✅ Updated to ' + lab + (d ? ' · made ' + d : '');
+      b.onclick = function () { if (b.parentNode) b.parentNode.removeChild(b); };
+      document.body.appendChild(b); setTimeout(b.onclick, 8000);
+    }
+    try { var last = localStorage.getItem(KEY); localStorage.setItem(KEY, ver); if ((last && last !== ver) || (!last && had)) window.addEventListener('load', function () { setTimeout(confirmUpd, 700); }); } catch (e) { }
+    function show() {
+      if (shown || !had) return; shown = true;
+      var b = document.createElement('button'); b.id = 'updBar'; b.type = 'button';
+      b.textContent = '✨ New version ready · Tap to update';
+      b.onclick = function () { b.disabled = true; b.textContent = 'Updating…'; try { saveGame(); } catch (e) { } location.reload(); };
+      document.body.appendChild(b);
+    }
+    navigator.serviceWorker.addEventListener('controllerchange', show);
+    window.addEventListener('load', function () {
+      try {
+        navigator.serviceWorker.register('sw.js').then(function (reg) {
+          var check = function () { try { reg.update().catch(function () { }); } catch (e) { } };
+          document.addEventListener('visibilitychange', function () { if (!document.hidden) check(); });
+          setInterval(check, 30 * 60 * 1000);
+        }).catch(function () { });
+      } catch (e) { }
+    });
+  })();
 }
 </script>
 </body>
