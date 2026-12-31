@@ -2,9 +2,9 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta name="version" content="11">
-<meta name="version-label" content="Version 11">
-<meta name="build" content="2026-12-29">
+<meta name="version" content="12">
+<meta name="version-label" content="Version 12">
+<meta name="build" content="2026-12-31">
 <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
 <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; connect-src 'self'; manifest-src 'self'; worker-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'; frame-src 'none'">
 <meta name="referrer" content="no-referrer">
@@ -2294,7 +2294,7 @@ try { if (navigator.audioSession) navigator.audioSession.type = 'playback'; } ca
 ['touchend', 'click', 'keydown'].forEach(ev => window.addEventListener(ev, () => { try { Snd.unlock(); } catch (e) { } }, { passive: true, capture: true }));
 document.addEventListener('visibilitychange', () => { if (!document.hidden && Snd.ctx && Snd.ctx.state !== 'running') { try { Snd.ctx.resume(); } catch (e) { } } });
 const Snd = {
-  ctx: null, master: null, musicT: 0, note: 0,
+  ctx: null, master: null,
   unlock() {
     if (!this.ctx) {
       try { const C = window.AudioContext || window.webkitAudioContext; if (C) { this.ctx = new C(); this.master = this.ctx.createGain(); this.master.gain.value = 0.5; this.mix(this.ctx); } } catch (e) { this.ctx = null; }
@@ -2346,19 +2346,52 @@ const Snd = {
       case 'unlock': [660, 880, 1100].forEach((f, i) => this.tone(f, 0.18, 'sine', 0.16, i * 0.08)); break;
     }
   },
-  musicTick() {
-    if (!this.ctx || !G.prof.set.music || !G.prof.set.sound || G.paused || G.screen === 'title') return;
-    // a calm four-chord song: the melody repeats, answers itself, and rests every third time through so it never nags
-    const t = G.now; if (t - this.musicT < 400) return; this.musicT = t - this.musicT > 900 ? t : this.musicT + 400;
-    const i = this.note++, st = i % 8, bar = Math.floor(i / 8), s = (n, o) => 261.63 * Math.pow(2, (n + 12 * (o || 0)) / 12);
-    const ch = [[0, 4, 7], [5, 9, 12], [9, 12, 16], [7, 11, 14]][bar % 4];
-    const n = [[0, -1, 4, -1, 7, -1, 4, -1], [9, -1, 7, -1, 5, -1, -1, -1], [4, -1, 9, -1, 12, -1, 9, -1], [7, -1, 2, -1, -1, -1, -1, -1], [12, -1, 7, 4, 7, -1, -1, -1], [9, -1, 12, -1, 9, 7, 5, -1], [4, -1, 0, -1, 4, -1, 9, -1], [7, -1, -1, -1, 2, -1, -1, -1]][bar % 8][st];
-    if (st === 0) this.tone(s(ch[0], -1), 2.8, 'sine', 0.09);
-    if (st % 2 === 0) this.tone(s(ch[[0, 1, 2, 1][st / 2]]), 0.9, 'sine', 0.035);
-    if (n >= 0 && Math.floor(bar / 8) % 3 !== 2) this.bell(s(n, 1), 0.045, 0, 1);
-  },
   hz(i) { return 261.63 * Math.pow(2, (12 * Math.floor(i / 5) + [0, 2, 4, 7, 9][i % 5]) / 12); },
 };
+// ---------- music: traditional tunes children learn in music class, no words (same ten songs as Burrow Bug) ----------
+// letters are notes (_g is low, C is high), numbers are beats, | is a bar; chords: one or two a bar
+const SongBox=(()=>{
+const TUNES=[
+ ['Twinkle, Twinkle, Little Star',4,112,'c c g g|a a g2|f f e e|d d c2|g g f f|e e d2|g g f f|e e d2|c c g g|a a g2|f f e e|d d c2','C|F C|F C|G C|C F|C G|C F|C G|C|F C|F C|G C'],
+ ['Mary Had a Little Lamb',4,120,'e d c d|e e e2|d d d2|e g g2|e d c d|e e e e|d d e d|c4','C|C|G|C|C|C|G|C'],
+ ['Hot Cross Buns',4,104,'e d c2|e d c2|c.5 c.5 c.5 c.5 d.5 d.5 d.5 d.5|e d c2','C|C|C G|C'],
+ ['Row, Row, Row Your Boat',6,200,'c3 c3|c2 d e3|e2 d e2 f|g6|C C C g g g|e e e c c c|g2 f e2 d|c6','C|C|C|C|C|C|G|C'],
+ ['Are You Sleeping',4,116,'c d e c|c d e c|e f g2|e f g2|g.5 a.5 g.5 f.5 e c|g.5 a.5 g.5 f.5 e c|c _g c2|c _g c2','C|C|C|C|C|C|C|C'],
+ ['London Bridge',4,120,'g1.5 a.5 g f|e f g2|d e f2|e f g2|g1.5 a.5 g f|e f g2|d2 g2|e c3','C|C|G|C|C|C|G|C'],
+ ['Old MacDonald',4,126,'c c c _g|_a _a _g2|e e d d|c3 _g|c c c _g|_a _a _g2|e e d d|c3 _g.5 _g.5|c c c _g.5 _g.5|c c c2|c.5 c.5 c c.5 c.5 c|c.5 c.5 c.5 c.5 c c|c c c _g|_a _a _g2|e e d d|c4','C|F C|C G|C|C|F C|C G|C|C|C|C|C|C|F C|C G|C'],
+ ['Ode to Joy',4,116,'e e f g|g f e d|c c d e|e1.5 d.5 d2|e e f g|g f e d|c c d e|d1.5 c.5 c2|d d e c|d e.5 f.5 e c|d e.5 f.5 e d|c d _g2|e e f g|g f e d|c c d e|d1.5 c.5 c2','C|C G|C|C G|C|C G|C|G C|G C|G C|G C|C G|C|C G|C|G C'],
+ ['Lightly Row',4,120,'g e e2|f d d2|c d e f|g g g2|g e e2|f d d2|c e g g|c4|d d d d|d e f2|e e e e|e f g2|g e e2|f d d2|c e g g|c4','C|G|C|C|C|G|C|C|G|G|C|C|C|G|C|C'],
+ ['Au Clair de la Lune',4,112,'c c c d|e2 d2|c e d d|c4|c c c d|e2 d2|c e d d|c4|d d d d|_a2 _a2|d c _b _a|_g4|c c c d|e2 d2|c e d d|c4','C|C G|C G|C|C|C G|C G|C|D|D|G|G|C|C G|C G|C']];
+const CHORD={C:[0,4,7],F:[5,9,12],G:[7,11,14],D:[2,5,9]},NOTE={c:0,d:2,e:4,f:5,g:7,a:9,b:11,C:12};
+// lay a tune out on a grid of half beats
+const SONGS=TUNES.map(([name,per,bpm,notes,chords])=>{const at={};let s=0;for(const w of notes.replace(/\|/g,' ').split(' ')){const m=/^(_?)([a-gC])(.*)$/.exec(w),d=+(m[3]||1);at[s]={n:NOTE[m[2]]-(m[1]?12:0),d};s+=d*2}return{name,per,bpm,at,len:s,chords:chords.split('|').map(c=>c.split(' ').map(q=>CHORD[q]))}});
+let cfg=null,out=null,on=null,hiss=null,n=0,t=0,s=0,times=0,previewTo=0,KEY='';
+function voice(f,at,d,type,v,soft){ const c=cfg.ctx(),o=c.createOscillator(),g=c.createGain(); o.type=type; o.frequency.setValueAtTime(f,at); g.gain.setValueAtTime(.0001,at); g.gain.linearRampToValueAtTime(v,at+soft); g.gain.exponentialRampToValueAtTime(.0008,at+d); o.connect(g); g.connect(out); o.start(at); o.stop(at+d+.02); }
+function shake(at,v){ const c=cfg.ctx(),b=c.createBufferSource(),q=c.createBiquadFilter(),g=c.createGain(); if(!hiss||hiss.sampleRate!==c.sampleRate){ hiss=c.createBuffer(1,Math.floor(c.sampleRate*.2),c.sampleRate); const d=hiss.getChannelData(0); for(let i=0;i<d.length;i++) d[i]=Math.random()*2-1; } b.buffer=hiss; q.type='highpass'; q.frequency.value=6500; g.gain.setValueAtTime(v,at); g.gain.exponentialRampToValueAtTime(.0008,at+.04); b.connect(q); q.connect(g); g.connect(out); b.start(at,0,.06); }
+function step(S,i,at,half){
+  const pb=S.per*2,bar=Math.floor(i/pb),e=i%pb,cs=S.chords[bar],c=cs[e>=pb/2&&cs[1]?1:0],f=k=>261.63*2**(k/12),m=S.at[i],six=S.per===6;
+  if(m){ const d=Math.min(m.d*2*half*.95,1.7); voice(f(m.n+12),at,d,'triangle',.17,.012); voice(f(m.n+24),at,Math.min(d,.5),'sine',.035,.008); }
+  if(e===0||e===pb/2) voice(f(e&&!cs[1]?c[2]-12:c[0])/2,at,half*(six?5:3.4),'triangle',.2,.008);
+  if(six?(e===4||e===10):(e===2||e===6)) for(const k of c) voice(f(k),at,half*1.6,'sine',.04,.008);
+  if(six?e%2===0:1) shake(at,e%4===2?.04:.02);
+}
+function connect(){ const c=cfg.ctx(); if(on!==c){ on=c; out=c.createGain(); out.gain.value=cfg.volume; out.connect(cfg.out()||c.destination); t=0; } return c; }
+function tick(){
+  try{
+    const c=cfg.ctx(),now0=Date.now(); if(!c||c.state!=='running'||document.hidden||!cfg.wanted()||!(cfg.playing()||now0<previewTo)){ t=0; return; }
+    connect(); const now=c.currentTime,talk=window.speechSynthesis&&speechSynthesis.speaking; out.gain.setTargetAtTime(cfg.volume*(talk?.3:1),now,.12);   // hush while a voice is reading
+    if(t<now) t=now+.06;
+    while(t<now+.25){ const S=SONGS[s],half=60/S.bpm/2; step(S,n,t,half); t+=half;
+      if(++n>=S.len){ n=0; if(++times>1){ times=0; s=(s+1)%SONGS.length; t+=half*2; try{ localStorage.setItem(KEY,s); }catch(e){} } } }   // twice through, a breath, then the next song
+  }catch(e){ t=0; }
+}
+return { SONGS,TUNES,step,connect,
+  start(o){ cfg=o; KEY=o.key; try{ s=(parseInt(localStorage.getItem(KEY),10)||0)%SONGS.length; }catch(e){} setInterval(tick,60); },
+  preview(){ previewTo=Date.now()+12000; },   // tapping On in settings plays right away
+  hush(){ previewTo=0; if(out&&on){ out.gain.cancelScheduledValues(on.currentTime); out.gain.setTargetAtTime(.0001,on.currentTime,.03); } t=0; },
+  now(){ return {song:SONGS[s].name,n,s,times,playing:t>0}; }, _set(a,b,k){ s=a; n=b; times=k; } };
+})();
+SongBox.start({ ctx: () => Snd.ctx, out: () => Snd.master, volume: 0.75, key: 'nfSong', wanted: () => !!(G && G.prof && G.prof.set.music), playing: () => !G.paused && G.screen !== 'title' });
 function speak(text) {   // read-aloud for goals, ideas and celebrations only. Never for warnings.
   try {
     if (!G.prof.set.voice || !window.speechSynthesis) return;
@@ -3099,7 +3132,7 @@ function showTitle() {
   grp('Play more', [['🧩', 'Puzzle Lab', () => showLab()], ['📅', 'Daily Puzzle', () => startDaily()], ['🧪', 'Sandbox', () => enterMain(4)]]);
   grp('Explore', [['🏘️', 'Number Town', () => showTown()], ['🔢', 'Numbers', () => showCollection(), 'tNums'], ['📚', 'Idea Book', () => showIdeaBook()]]);
   R.appendChild(h('button', { class: 'btn tb wide', on: { click: () => { Snd.unlock(); Snd.play('click'); showSettings(); } } }, h('b', { text: '⚙️' }), h('span', { text: 'Settings' })));
-  const F = h('div', { class: 'tcol tfoot' }, h('div', { class: 'note', text: 'Everything stays on this device. No ads.' }), h('div', { class: 'note', style: { 'font-weight': '700' }, text: 'Version 11 · Made December 29, 2026 · Save codes are safer to share' }));
+  const F = h('div', { class: 'tcol tfoot' }, h('div', { class: 'note', text: 'Everything stays on this device. No ads.' }), h('div', { class: 'note', style: { 'font-weight': '700' }, text: 'Version 12 · Made December 31, 2026 · Ten music class songs' }));
   wrap.appendChild(L); wrap.appendChild(R); wrap.appendChild(F);
   T_.appendChild(fl); T_.appendChild(wrap); T_.scrollTop = 0;
   if (G.prof.lab && G.prof.lab.numDot) $('tNums').classList.add('dot');
@@ -3123,7 +3156,7 @@ function showMenu() {
 function showSettings(back) {
   const S_ = G.prof.set, n = Object.keys(G.prof.col).length;
   const kids = [H2('⚙️ Settings'),
-    toggleRow('🔊 Sound effects', 'sound'), toggleRow('🎵 Music', 'music'), toggleRow('🗣️ Read aloud', 'voice'), toggleRow('🧮 Show equations', 'eq'), toggleRow('🧠 Smart belts', 'smart'), toggleRow('🤔 Guess first questions', 'guess'), toggleRow('📖 Show math words', 'words'), toggleRow('❄️ Seasonal themes', 'season', refreshSeason), toggleRow('🌿 Calm mode (no shake, bounce or confetti)', 'calm'), h('div', { class: 'note', text: 'Smart belts turn and connect themselves. Switch off to do it all by hand.' }), btn('💾 Move my progress', () => showSaveCode(() => showSettings())),
+    toggleRow('🔊 Sound effects', 'sound'), toggleRow('🎵 Music', 'music', () => { if (G.prof.set.music) { Snd.unlock(); SongBox.preview(); } else SongBox.hush(); }), toggleRow('🗣️ Read aloud', 'voice'), toggleRow('🧮 Show equations', 'eq'), toggleRow('🧠 Smart belts', 'smart'), toggleRow('🤔 Guess first questions', 'guess'), toggleRow('📖 Show math words', 'words'), toggleRow('❄️ Seasonal themes', 'season', refreshSeason), toggleRow('🌿 Calm mode (no shake, bounce or confetti)', 'calm'), h('div', { class: 'note', text: 'Smart belts turn and connect themselves. Switch off to do it all by hand.' }), btn('💾 Move my progress', () => showSaveCode(() => showSettings())),
     h('div', { class: 'tgl' }, h('span', { text: '🎨 Theme' })), chipRow(Data.THEMES, S_.theme, 'theme', n),
     h('div', { class: 'tgl' }, h('span', { text: '🎩 Machine hats' })), chipRow(Data.HATS, S_.hat, 'hat', n),
     h('div', { class: 'note', text: 'Collect numbers to unlock themes and hats! You have ' + n + '.' })];
@@ -4569,7 +4602,6 @@ function frame(ts) {
     if (G.tut) tutUpdate(ts);
     else if (G.townQ.length && !G.modals && !G.drag && ts - G.lastOk > 1500) showTownMilestone(G.townQ.shift());
     if (ts - G.saveT > (w.blds.length > 500 ? 20000 : 6000) && !G.drag && !ptrs.size) { G.saveT = ts; saveGame(); }
-    Snd.musicTick();
   } else if (G.screen === 'game') draw(ts);
   timeTick(dt);
 }
